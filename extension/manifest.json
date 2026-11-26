@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "TN Publicar · Vincular GBP",
+  "version": "0.1.0",
+  "description": "Claims TN→GBP link jobs from ML-Publicar, fills GBP one-by-one, reports success. No stored credentials.",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": [
+    "*://gbp83.globalbluepoint.com/*",
+    "*://gbp83.globalbluepoint.com.ar/*",
+    "https://apps.gaussonline.com.ar/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "TN Vincular GBP",
+    "default_popup": "popup.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://gbp83.globalbluepoint.com/pastoriza/wfmGeneric*.aspx*",
+        "*://gbp83.globalbluepoint.com.ar/pastoriza/wfmGeneric*.aspx*"
+      ],
+      "js": ["content/gbp.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

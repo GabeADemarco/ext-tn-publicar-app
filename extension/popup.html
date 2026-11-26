@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>TN Vincular GBP</title>
+    <style>
+      body {
+        font: 13px/1.35 system-ui, sans-serif;
+        margin: 12px;
+        min-width: 260px;
+        color: #111;
+      }
+      button {
+        width: 100%;
+        margin: 4px 0;
+        padding: 8px;
+        cursor: pointer;
+      }
+      .muted {
+        color: #555;
+        font-size: 12px;
+      }
+      .err {
+        color: #a00;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <strong>TN → GBP vincular</strong>
+    <p id="status" class="muted">…</p>
+    <button id="claim" type="button">Claim lote (default 10)</button>
+    <button id="clear" type="button">Vaciar cola local</button>
+    <p class="muted">Sin credenciales: usá la sesión de ML-Publicar en este Chrome. Abrí la pantalla de vinculaciones GBP.</p>
+    <p id="err" class="err"></p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

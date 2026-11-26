@@ -1,0 +1,40 @@
+# ext-tn-publicar-app
+
+Lightweight Chrome extension (Manifest V3) that links Tienda Nube publishes into GBP.
+
+It does **not** store credentials. It uses the ML-Publicar browser session, **claims a batch** of pending jobs (default **10**, max 20), fills the GBP form **one-by-one**, and reports success so Publicar marks each row as vinculado.
+
+## Install (developer mode)
+
+1. Download ZIP: https://github.com/GabeADemarco/ext-tn-publicar-app/archive/refs/heads/main.zip
+2. Unzip somewhere stable
+3. Chrome → `chrome://extensions` → **Developer mode**
+4. **Load unpacked** → select the `extension/` folder
+5. Stay logged into ML-Publicar in the same Chrome profile
+6. Open GBP vinculaciones (grid / alta popup) before claiming
+
+Options (extension details → Extension options): Publicar base URL + batch size.
+
+## Operator flow
+
+1. Publicar → TiendaNube → **Vincular** (pending live rows)
+2. Open GBP vinculaciones in this Chrome
+3. Extension popup → **Claim lote**
+4. For each job: type code, confirm description when ambiguous, fill productId/variantId, submit
+5. Each success → Publicar marks vinculado
+
+## Publicar API
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/tiendanube/vincular/extension/claim` | Body `{ "limit": 10 }` → `{ "jobs": [ ... ] }` |
+| `POST` | `/tiendanube/vincular/extension/{id}/success` | Mark vinculado |
+| `POST` | `/tiendanube/vincular/extension/{id}/fail` | Body `{ "error": "..." }` release claim |
+
+`credentials: include` (session cookie). No API keys in the extension.
+
+Job fields: `id`, `ean`, `gbp_code`, `gbp_description`, `tn_product_id`, `tn_variant_id`, `lease_until`.
+
+## Repo
+
+https://github.com/GabeADemarco/ext-tn-publicar-app

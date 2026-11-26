@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>TN Vincular · Options</title>
+    <style>
+      body {
+        font: 14px/1.4 system-ui, sans-serif;
+        margin: 16px;
+        max-width: 32rem;
+      }
+      label {
+        display: block;
+        margin: 12px 0 4px;
+      }
+      input[type="text"],
+      input[type="number"] {
+        width: 100%;
+        padding: 6px;
+        box-sizing: border-box;
+      }
+      button {
+        margin-top: 16px;
+        padding: 8px 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>TN Vincular GBP</h1>
+    <label>
+      ML-Publicar base URL (no trailing slash)
+      <input id="appBaseUrl" type="text" placeholder="http://127.0.0.1:8000" />
+    </label>
+    <p style="color: #555; font-size: 12px">
+      Prod example: <code>https://apps.gaussonline.com.ar/publicar</code>
+    </p>
+    <label>
+      Claim batch size (1–20, default 10)
+      <input id="batchSize" type="number" min="1" max="20" />
+    </label>
+    <label>
+      <input id="autoClaim" type="checkbox" /> Auto-claim when idle (future)
+    </label>
+    <button id="save" type="button">Save</button>
+    <p id="msg"></p>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>
