@@ -291,8 +291,27 @@
     await sleep(300);
   }
 
+  /**
+   * Keep GBP popup open across loads: «Habilitar la carga secuencial de datos».
+   * <input id="chkSupport" type="checkbox" name="chkSupport">
+   */
+  function ensureSequentialLoadEnabled() {
+    const chk = document.getElementById("chkSupport");
+    if (!chk) return { found: false };
+    if (chk.checked) return { found: true, already: true, checked: true };
+    chk.focus();
+    chk.checked = true;
+    chk.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+    chk.dispatchEvent(new Event("change", { bubbles: true }));
+    if (!chk.checked) {
+      chk.click();
+    }
+    return { found: true, enabled: true, checked: !!chk.checked };
+  }
+
   /** Fill SKU + TN ids only. Submit is done in MAIN world by the service worker. */
   async function fillOne(job) {
+    const sequential = ensureSequentialLoadEnabled();
     const codes = searchCodesFor(job);
     if (!codes.length) throw new Error("Job missing gbp_code/ean");
     if (job.tn_product_id == null || job.tn_variant_id == null) {
@@ -329,6 +348,7 @@
       filled: true,
       used_code: used,
       field_id: skuInput.id || "",
+      sequential_load: sequential,
     };
   }
 

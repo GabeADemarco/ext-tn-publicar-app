@@ -39,8 +39,21 @@
       }
       #preview {
         font-size: 12px;
-        white-space: pre-wrap;
         margin: 6px 0;
+        padding: 0;
+        list-style: none;
+      }
+      #preview li {
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        padding: 6px 8px;
+        margin: 0 0 6px;
+        background: #fff;
+        line-height: 1.35;
+      }
+      #preview .meta {
+        color: #555;
+        font-size: 11px;
       }
       #version {
         font-size: 11px;
@@ -59,7 +72,7 @@
     <h1>TN → GBP vincular</h1>
     <p id="version" class="muted">v…</p>
     <p id="status" class="muted">…</p>
-    <p id="preview" class="muted"></p>
+    <ul id="preview" class="muted"></ul>
 
     <div id="confirmBox">
       <p class="muted" id="confirmText">¿Apareció el vínculo en GBP?</p>
@@ -73,9 +86,9 @@
     <button id="releaseServer" type="button">Liberar claims en Publicar</button>
     <button id="clear" type="button">Vaciar cola local</button>
     <p class="muted">
-      <strong>v0.2.0</strong>: un job por click. Submit real vía <code>__doPostBack</code> (como
-      el linker que anda). <strong>No</strong> marca Publicar hasta que vos confirmés que
-      está en la lista GBP. Reload extensión + recargar pestaña GBP.
+      <strong>v0.2.1</strong>: Procesar 1 prende <code>chkSupport</code> (carga secuencial)
+      para que el popup no se cierre. Un job por click + confirmá en Publicar a mano.
+      Reload extensión + recargar ventana GBP.
     </p>
     <p id="err" class="err"></p>
     <script type="module" src="sidepanel.js"></script>

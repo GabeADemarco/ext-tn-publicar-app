@@ -22,15 +22,27 @@ function render(state) {
     state.busy ? " · busy" : ""
   }${pause}`;
 
+  preview.replaceChildren();
   if (state.queuePreview && state.queuePreview.length) {
-    preview.textContent =
-      "Cola: " +
-      state.queuePreview
-        .map((j) => `${j.id}:${j.gbp_code || j.ean || "?"}`)
-        .join(", ") +
-      (state.queueLen > state.queuePreview.length ? "…" : "");
-  } else {
-    preview.textContent = "";
+    state.queuePreview.forEach((j, idx) => {
+      const li = document.createElement("li");
+      const code = j.gbp_code || j.ean || "?";
+      const ean = j.ean || "—";
+      li.innerHTML =
+        `<strong>#${idx + 1}</strong> job ${j.id}<br>` +
+        `<span class="meta">EAN ${ean}</span><br>` +
+        `<span class="meta">código ${code}</span><br>` +
+        `<span class="meta">productId ${j.tn_product_id ?? "—"} · variantId ${
+          j.tn_variant_id ?? "—"
+        }</span>`;
+      preview.appendChild(li);
+    });
+    if (state.queueLen > state.queuePreview.length) {
+      const more = document.createElement("li");
+      more.className = "meta";
+      more.textContent = `… y ${state.queueLen - state.queuePreview.length} más`;
+      preview.appendChild(more);
+    }
   }
 
   if (state.pendingConfirm) {

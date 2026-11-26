@@ -7,7 +7,7 @@
 import { claimBatch, releaseClaims, reportFail, reportSuccess } from "./shared/api.js";
 import { loadSettings } from "./shared/config.js";
 
-const BUILD = "0.2.0-confirm-main-submit";
+const BUILD = "0.2.1-chkSupport-queue-list";
 
 async function enableSidePanel() {
   try {
@@ -52,10 +52,12 @@ function publicState() {
     busy: state.busy,
     paused: state.paused,
     queueLen: state.queue.length,
-    queuePreview: state.queue.slice(0, 5).map((j) => ({
+    queuePreview: state.queue.slice(0, 30).map((j) => ({
       id: j.id,
       gbp_code: j.gbp_code,
       ean: j.ean,
+      tn_product_id: j.tn_product_id,
+      tn_variant_id: j.tn_variant_id,
     })),
     pendingConfirm: state.pendingConfirm
       ? {
@@ -130,6 +132,29 @@ async function sendFillToGbp(tabId, frameId, job) {
     }
     throw err;
   }
+}
+
+/** Turn on chkSupport in any frame so the GBP popup stays open (carga secuencial). */
+async function ensureChkSupportOn(tabId) {
+  const injected = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    world: "MAIN",
+    func: () => {
+      const chk = document.getElementById("chkSupport");
+      if (!chk) return { found: false };
+      if (chk.checked) return { found: true, already: true, checked: true };
+      chk.checked = true;
+      try {
+        chk.click();
+      } catch (_) {
+        /* ignore */
+      }
+      chk.dispatchEvent(new Event("change", { bubbles: true }));
+      return { found: true, enabled: true, checked: !!chk.checked };
+    },
+  });
+  const results = (injected || []).map((row) => row && row.result).filter(Boolean);
+  return results.find((r) => r && r.found) || { found: false };
 }
 
 async function runMainSubmit(tabId, productId, variantId) {
@@ -232,6 +257,16 @@ async function processOne() {
         "No hay pestaña GBP abierta (wfmGeneric*). Abrí EditNew con Agregar Registro.",
       );
     }
+    const sequential = await ensureChkSupportOn(tab.id);
+    if (!sequential.found) {
+      pushError(
+        "No encontré #chkSupport (carga secuencial). El popup puede cerrarse al guardar.",
+      );
+    } else if (!sequential.already && sequential.checked) {
+      state.stopReason = "Carga secuencial ON — el popup no debería cerrarse.";
+      broadcast();
+    }
+
     const frameId = await findSkuFrameId(tab.id);
     const filled = await sendFillToGbp(tab.id, frameId, job);
     if (!filled || !filled.ok) {
