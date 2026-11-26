@@ -9,7 +9,13 @@ function render(state) {
     ? ` · actual ${state.current.gbp_code || state.current.ean || state.current.id}`
     : "";
   el.textContent = `${state.status} · cola ${state.queueLen}${cur}${state.busy ? " · busy" : ""}`;
-  err.textContent = state.lastError || "";
+  const bits = [];
+  if (state.stopReason) bits.push("STOP: " + state.stopReason);
+  if (state.lastError) bits.push(state.lastError);
+  if (state.recentErrors && state.recentErrors.length > 1) {
+    bits.push("— últimos —\n" + state.recentErrors.slice(-3).join("\n"));
+  }
+  err.textContent = bits.join("\n\n");
 }
 
 function refresh() {
@@ -33,6 +39,13 @@ document.getElementById("claim").addEventListener("click", () => {
       document.getElementById("err").textContent = resp.error || "claim failed";
     }
     refresh();
+    // Keep refreshing while linking so cola/status stay visible.
+    let n = 0;
+    const tick = setInterval(() => {
+      refresh();
+      n += 1;
+      if (n > 40) clearInterval(tick);
+    }, 700);
   });
 });
 

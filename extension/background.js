@@ -6,12 +6,19 @@
 import { claimBatch, reportFail, reportSuccess } from "./shared/api.js";
 import { loadSettings } from "./shared/config.js";
 
+const GBP_TAB_URLS = [
+  "*://*.globalbluepoint.com/pastoriza/wfmGeneric*",
+  "*://*.globalbluepoint.com.ar/pastoriza/wfmGeneric*",
+];
+
 const state = {
   queue: [],
   current: null,
   busy: false,
   lastError: "",
+  recentErrors: [],
   status: "idle",
+  stopReason: "",
 };
 
 function broadcast() {
@@ -31,28 +38,49 @@ function publicState() {
         }
       : null,
     lastError: state.lastError,
+    recentErrors: state.recentErrors.slice(-5),
+    stopReason: state.stopReason,
   };
 }
 
+function pushError(msg) {
+  const text = String(msg || "").trim();
+  if (!text) return;
+  state.lastError = text;
+  state.recentErrors.push(text);
+  if (state.recentErrors.length > 8) state.recentErrors.shift();
+}
+
 async function findGbpTab() {
-  const tabs = await chrome.tabs.query({
-    url: [
-      "*://gbp83.globalbluepoint.com/pastoriza/wfmGeneric*",
-      "*://gbp83.globalbluepoint.com.ar/pastoriza/wfmGeneric*",
-    ],
-  });
-  return tabs.find((t) => t.id != null) || null;
+  const tabs = await chrome.tabs.query({ url: GBP_TAB_URLS });
+  const usable = tabs.filter((t) => t.id != null && t.url);
+  if (!usable.length) return null;
+  // Prefer the active GBP tab in the focused window, else first match.
+  const active = usable.find((t) => t.active) || usable[0];
+  return active;
 }
 
 async function sendToGbp(tabId, payload) {
-  return chrome.tabs.sendMessage(tabId, { type: "GBP_LINK_ONE", job: payload });
+  try {
+    return await chrome.tabs.sendMessage(tabId, { type: "GBP_LINK_ONE", job: payload });
+  } catch (err) {
+    const raw = String(err && err.message ? err.message : err);
+    if (/Receiving end does not exist|Could not establish connection/i.test(raw)) {
+      throw new Error(
+        "Content script no responde en la pestaña GBP. Recargá la página de vinculación " +
+          "después de (re)cargar la extensión (host gbp83/gbp101/…). Detalle: " +
+          raw,
+      );
+    }
+    throw err;
+  }
 }
 
 async function processNext() {
   if (state.busy) return;
   if (!state.queue.length) {
     state.current = null;
-    state.status = "idle";
+    state.status = state.lastError ? "error" : "idle";
     broadcast();
     return;
   }
@@ -61,13 +89,19 @@ async function processNext() {
   state.busy = true;
   state.current = job;
   state.status = "linking";
-  state.lastError = "";
+  state.stopReason = "";
   broadcast();
 
+  let fatalStop = false;
   try {
     const tab = await findGbpTab();
     if (!tab) {
-      throw new Error("Abrí la grilla o el popup de vinculaciones GBP en esta Chrome.");
+      fatalStop = true;
+      throw new Error(
+        "No hay pestaña GBP de vinculación abierta (wfmGeneric*). " +
+          "Abrí p.ej. http://gbp101.globalbluepoint.com/pastoriza/wfmGenericEditNew.aspx " +
+          "y dejá el popup/alta de Agregar Registro listo.",
+      );
     }
     const result = await sendToGbp(tab.id, job);
     if (!result || !result.ok) {
@@ -77,27 +111,43 @@ async function processNext() {
     state.queue.shift();
     state.status = "ok";
   } catch (err) {
-    state.lastError = String(err && err.message ? err.message : err);
+    const msg = String(err && err.message ? err.message : err);
+    pushError(
+      `job ${job.id} (${job.gbp_code || job.ean || "?"}): ${msg}`,
+    );
     state.status = "error";
+    if (fatalStop) {
+      // Keep remaining jobs local; do not release claims — operator can retry.
+      state.stopReason = msg;
+      state.busy = false;
+      state.current = null;
+      broadcast();
+      return;
+    }
     try {
-      await reportFail(job.id, state.lastError);
-    } catch (_) {
-      /* still drop local so operator can re-claim */
+      await reportFail(job.id, msg);
+    } catch (failErr) {
+      pushError(
+        `reportFail ${job.id}: ${String(failErr && failErr.message ? failErr.message : failErr)}`,
+      );
     }
     state.queue.shift();
   } finally {
-    state.busy = false;
-    state.current = null;
-    broadcast();
+    if (!fatalStop) {
+      state.busy = false;
+      state.current = null;
+      broadcast();
+    }
   }
 
+  if (fatalStop) return;
+
   if (state.queue.length) {
-    // Small gap between GBP postbacks
     setTimeout(() => {
       processNext().catch(() => {});
     }, 800);
   } else {
-    state.status = "idle";
+    state.status = state.lastError ? "error" : "idle";
     broadcast();
   }
 }
@@ -110,6 +160,8 @@ async function claimAndRun() {
   }
   state.status = "claiming";
   state.lastError = "";
+  state.recentErrors = [];
+  state.stopReason = "";
   broadcast();
   try {
     const settings = await loadSettings();
@@ -117,11 +169,14 @@ async function claimAndRun() {
     const jobs = (data && data.jobs) || [];
     state.queue = jobs;
     state.status = jobs.length ? "queued" : "idle";
+    if (!jobs.length) {
+      pushError("Claim OK pero 0 jobs (¿no hay pendientes live sin vincular, o todos leased?).");
+    }
     broadcast();
     if (jobs.length) processNext();
     return { ok: true, claimed: jobs.length };
   } catch (err) {
-    state.lastError = String(err && err.message ? err.message : err);
+    pushError(String(err && err.message ? err.message : err));
     state.status = "error";
     broadcast();
     return { ok: false, error: state.lastError };
@@ -150,6 +205,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     state.current = null;
     state.status = "idle";
     state.lastError = "";
+    state.recentErrors = [];
+    state.stopReason = "";
     broadcast();
     sendResponse({ ok: true });
   }

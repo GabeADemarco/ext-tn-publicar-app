@@ -11,9 +11,11 @@ It does **not** store credentials. It uses the ML-Publicar browser session, **cl
 3. Chrome → `chrome://extensions` → **Developer mode**
 4. **Load unpacked** → select the `extension/` folder
 5. Stay logged into ML-Publicar in the same Chrome profile
-6. Open GBP vinculaciones (grid / alta popup) before claiming
+6. Open GBP vinculaciones (grid / alta popup) before claiming — any `gbpNN.globalbluepoint.com` host (e.g. **gbp101**, gbp83). After reload/update of the extension, **refresh** that GBP tab so the content script injects.
 
 Options (extension details → Extension options): Publicar base URL + batch size.
+
+If the popup shows `idle · cola 0` right after claim with an error about the GBP tab / content script: the claim worked but linking stopped — fix the open GBP URL/tab and claim again (or retry remaining local queue).
 
 ## Operator flow
 
