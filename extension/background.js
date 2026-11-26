@@ -1,6 +1,7 @@
 /**
  * Queue: claim batch from Publicar (does NOT auto-start).
- * Operator clicks Procesar to link GBP one-by-one and report success/fail.
+ * Operator clicks "Procesar 1" once per job — never auto-chains the queue.
+ * Wait for GBP postback/refresh inside the content script before success.
  */
 
 import { claimBatch, releaseClaims, reportFail, reportSuccess } from "./shared/api.js";
@@ -93,31 +94,32 @@ async function sendToGbp(tabId, payload) {
   }
 }
 
-async function processNext() {
-  if (state.busy || state.paused) return;
+/** Process exactly one job, then stop (operator must click Procesar again). */
+async function processOne() {
+  if (state.busy) return { ok: false, error: "busy" };
   if (!state.queue.length) {
     state.current = null;
-    state.status = state.lastError ? "error" : "idle";
+    state.status = "idle";
     broadcast();
-    return;
+    return { ok: false, error: "Cola vacía — primero Claim lote." };
   }
 
   const job = state.queue[0];
   state.busy = true;
+  state.paused = false;
   state.current = job;
   state.status = "linking";
   state.stopReason = "";
+  state.lastError = "";
   broadcast();
 
-  let fatalStop = false;
   try {
     const tab = await findGbpTab();
     if (!tab) {
-      fatalStop = true;
       throw new Error(
         "No hay pestaña GBP de vinculación abierta (wfmGeneric*). " +
           "Abrí p.ej. http://gbp101.globalbluepoint.com/pastoriza/wfmGenericEditNew.aspx " +
-          "con el popup Agregar Registro listo, y pulsá Procesar de nuevo.",
+          "con Agregar Registro listo, y pulsá Procesar 1 de nuevo.",
       );
     }
     const result = await sendToGbp(tab.id, job);
@@ -126,42 +128,21 @@ async function processNext() {
     }
     await reportSuccess(job.id);
     state.queue.shift();
-    state.status = "ok";
+    state.status = state.queue.length ? "queued" : "idle";
+    state.stopReason = state.queue.length
+      ? "OK — quedan " + state.queue.length + " en cola. Pulsá Procesar 1 para el siguiente."
+      : "OK — cola vacía.";
+    return { ok: true, remaining: state.queue.length };
   } catch (err) {
     const msg = String(err && err.message ? err.message : err);
     pushError(`job ${job.id} (${job.gbp_code || job.ean || "?"}): ${msg}`);
-    state.status = "error";
-    if (fatalStop) {
-      state.stopReason = msg;
-      state.busy = false;
-      state.current = null;
-      state.paused = true;
-      state.status = "paused";
-      broadcast();
-      return;
-    }
-    // Pause on link failure so the operator can fix GBP UI; keep job + claim.
     state.stopReason = msg;
-    state.busy = false;
-    state.current = null;
     state.paused = true;
     state.status = "paused";
-    broadcast();
-    return;
+    return { ok: false, error: msg };
   } finally {
-    if (!fatalStop && state.status !== "paused") {
-      state.busy = false;
-      state.current = null;
-      broadcast();
-    }
-  }
-
-  if (state.queue.length) {
-    setTimeout(() => {
-      processNext().catch(() => {});
-    }, 800);
-  } else {
-    state.status = state.lastError ? "error" : "idle";
+    state.busy = false;
+    state.current = null;
     broadcast();
   }
 }
@@ -203,16 +184,7 @@ async function claimOnly() {
 }
 
 async function startProcess() {
-  if (state.busy) return { ok: false, error: "busy" };
-  if (!state.queue.length) {
-    return { ok: false, error: "Cola vacía — primero Claim lote." };
-  }
-  state.paused = false;
-  state.stopReason = "";
-  state.status = "queued";
-  broadcast();
-  processNext();
-  return { ok: true, queued: state.queue.length };
+  return processOne();
 }
 
 async function skipCurrentFail() {

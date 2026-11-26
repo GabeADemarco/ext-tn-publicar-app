@@ -296,6 +296,54 @@
     );
   }
 
+  /** Wait until GBP finishes postback/refresh enough to type the next item. */
+  async function waitForGbpReadyAfterSubmit(skuInput, timeoutMs) {
+    const limit = timeoutMs || 45000;
+    const start = performance.now();
+    // Let the click start the postback.
+    await sleep(800);
+
+    while (performance.now() - start < limit) {
+      const busy =
+        document.readyState !== "complete" ||
+        !!document.querySelector(
+          ".UpdateProgress, [id*='UpdateProgress'], .aspNetAjaxBusy, #PageLoading",
+        );
+
+      const list =
+        document.getElementById("ACitem_id_behavior_completionListElem") ||
+        document.querySelector('[id$="ACitem_id_behavior_completionListElem"]');
+      const listOpen =
+        list &&
+        (() => {
+          const style = window.getComputedStyle(list);
+          return (
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            list.offsetHeight > 0
+          );
+        })();
+
+      const field =
+        (skuInput && document.getElementById(skuInput.id)) || findSkuInput();
+      const fieldReady =
+        field &&
+        isVisible(field) &&
+        !field.disabled &&
+        (!field.value || isWatermarkValue(field.value) || !String(field.value).trim());
+
+      // Prefer: page quiet + SKU field back (watermark/empty) + dropdown closed.
+      if (!busy && fieldReady && !listOpen && document.readyState === "complete") {
+        await sleep(500);
+        return { waited_ms: Math.round(performance.now() - start) };
+      }
+      await sleep(250);
+    }
+
+    // Soft OK: don't fail the job if GBP is slow — operator controls next click.
+    return { waited_ms: limit, timed_out: true };
+  }
+
   async function tryPickCode(skuInput, code, wantDesc) {
     const typed = "**" + code;
     await typeTextLikeHuman(skuInput, typed);
@@ -323,9 +371,11 @@
 
     const wantDesc = job.gbp_description || "";
     let lastErr = null;
+    let used = codes[0];
     for (const code of codes) {
       try {
         await tryPickCode(skuInput, code, wantDesc);
+        used = code;
         lastErr = null;
         break;
       } catch (err) {
@@ -339,8 +389,13 @@
     const ok = findOkButton();
     if (!ok) throw new Error("Agregar Registro button not found");
     ok.click();
-    await sleep(500);
-    return { ok: true, used_code: codes[0], field_id: skuInput.id || "" };
+    const settle = await waitForGbpReadyAfterSubmit(skuInput, 45000);
+    return {
+      ok: true,
+      used_code: used,
+      field_id: skuInput.id || "",
+      gbp_wait: settle,
+    };
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

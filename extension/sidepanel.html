@@ -45,14 +45,14 @@
     <p id="status" class="muted">…</p>
     <p id="preview" class="muted"></p>
     <button id="claim" type="button">1. Claim lote (no procesa)</button>
-    <button id="process" type="button">2. Procesar cola</button>
+    <button id="process" type="button">2. Procesar 1 (solo el siguiente)</button>
     <button id="skip" type="button">Saltar job actual (fail + release)</button>
     <button id="releaseServer" type="button">Liberar claims en Publicar</button>
     <button id="clear" type="button">Vaciar cola local</button>
     <p class="muted">
-      Claim solo reserva. Procesar limpia el watermark del campo Item y tipea
-      <code>**</code>+código. Abrí Agregar Registro (campo «Ingrese texto a buscar…»).
-      Si vaciaste la cola local sin saltar, liberá claims acá o en Vincular.
+      Modo actual: <strong>de a uno</strong>. Cada click en Procesar 1 hace un solo
+      vínculo, espera el refresh de GBP, y para. Claim solo reserva. Abrí Agregar
+      Registro. Si vaciaste la cola local sin saltar, liberá claims acá o en Vincular.
     </p>
     <p id="err" class="err"></p>
     <script type="module" src="sidepanel.js"></script>
