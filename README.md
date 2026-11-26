@@ -21,11 +21,12 @@ If the popup shows `idle · cola 0` right after claim with an error about the GB
 
 1. Publicar → TiendaNube → **Vincular** (pending live rows)
 2. Open GBP vinculaciones in this Chrome (Agregar Registro popup ready)
-3. Click the extension icon → **side panel** opens (shows `v0.1.x`). **Claim lote** reserves jobs only — does **not** type yet.
-4. When ready → **Procesar 1** (exactly one job: type `**`+code, submit, wait for GBP refresh, then **stop**). Click again for the next.
-5. On error the queue **pauses** (job kept); fix UI and Procesar 1 again, or **Saltar** to release that claim
-6. If you **Vaciar cola local** without skipping: use **Liberar claims en Publicar** in the panel, or **Liberar mis claims** on `/tiendanube/vincular`
-7. Each success → Publicar marks vinculado
+3. Click the extension icon → **side panel** (must show `v0.2.0` + build `0.2.0-confirm-main-submit`).
+4. **Claim lote** reserves jobs only.
+5. **Procesar 1** fills one job and runs the real ASP.NET `__doPostBack` (MAIN world, same as the working linker). It **does not** mark Publicar yet.
+6. Check GBP list → **Sí — confirmar vinculado** or **No — no se vinculó**.
+7. Only then click Procesar 1 for the next job.
+8. If you **Vaciar cola local** without skipping: **Liberar claims en Publicar** / Vincular UI.
 
 ## Publicar API
 

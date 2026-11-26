@@ -1,10 +1,15 @@
-const VERSION = chrome.runtime.getManifest().version;
-document.getElementById("version").textContent = `v${VERSION} · side panel`;
+const manifest = chrome.runtime.getManifest();
 
 function render(state) {
   const el = document.getElementById("status");
   const err = document.getElementById("err");
   const preview = document.getElementById("preview");
+  const version = document.getElementById("version");
+  const confirmBox = document.getElementById("confirmBox");
+  const confirmText = document.getElementById("confirmText");
+
+  version.textContent = `v${manifest.version} · ${(state && state.build) || "…"}`;
+
   if (!state) {
     el.textContent = "Sin estado";
     return;
@@ -28,8 +33,18 @@ function render(state) {
     preview.textContent = "";
   }
 
+  if (state.pendingConfirm) {
+    confirmBox.style.display = "block";
+    confirmText.textContent =
+      `Job ${state.pendingConfirm.id} (${state.pendingConfirm.gbp_code || state.pendingConfirm.ean})` +
+      (state.pendingConfirm.via ? ` · submit ${state.pendingConfirm.via}` : "") +
+      " — ¿está en la lista GBP?";
+  } else {
+    confirmBox.style.display = "none";
+  }
+
   const bits = [];
-  if (state.stopReason) bits.push("STOP: " + state.stopReason);
+  if (state.stopReason) bits.push(state.stopReason);
   if (state.lastError) bits.push(state.lastError);
   if (state.recentErrors && state.recentErrors.length > 1) {
     bits.push("— últimos —\n" + state.recentErrors.slice(-3).join("\n"));
@@ -52,7 +67,7 @@ function pollWhileBusy() {
   const tick = setInterval(() => {
     refresh();
     n += 1;
-    if (n > 60) clearInterval(tick);
+    if (n > 80) clearInterval(tick);
   }, 700);
 }
 
@@ -83,6 +98,19 @@ document.getElementById("process").addEventListener("click", () => {
     refresh();
     pollWhileBusy();
   });
+});
+
+document.getElementById("confirmOk").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "EXT_CONFIRM_SUCCESS" }, (resp) => {
+    if (resp && !resp.ok) {
+      document.getElementById("err").textContent = resp.error || "confirm failed";
+    }
+    refresh();
+  });
+});
+
+document.getElementById("confirmFail").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "EXT_CONFIRM_FAIL" }, () => refresh());
 });
 
 document.getElementById("skip").addEventListener("click", () => {

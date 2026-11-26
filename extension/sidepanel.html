@@ -20,6 +20,15 @@
         padding: 8px;
         cursor: pointer;
       }
+      button.primary {
+        font-weight: 700;
+      }
+      button.warn {
+        background: #ffe8e8;
+      }
+      button.ok {
+        background: #e8ffe8;
+      }
       .muted {
         color: #555;
         font-size: 12px;
@@ -37,6 +46,13 @@
         font-size: 11px;
         color: #666;
       }
+      #confirmBox {
+        border: 1px solid #888;
+        padding: 8px;
+        margin: 8px 0;
+        background: #fff8e6;
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -44,15 +60,22 @@
     <p id="version" class="muted">v…</p>
     <p id="status" class="muted">…</p>
     <p id="preview" class="muted"></p>
+
+    <div id="confirmBox">
+      <p class="muted" id="confirmText">¿Apareció el vínculo en GBP?</p>
+      <button id="confirmOk" class="ok" type="button">Sí — confirmar vinculado en Publicar</button>
+      <button id="confirmFail" class="warn" type="button">No — no se vinculó (liberar claim)</button>
+    </div>
+
     <button id="claim" type="button">1. Claim lote (no procesa)</button>
-    <button id="process" type="button">2. Procesar 1 (solo el siguiente)</button>
+    <button id="process" class="primary" type="button">2. Procesar 1 (llenar + postback)</button>
     <button id="skip" type="button">Saltar job actual (fail + release)</button>
     <button id="releaseServer" type="button">Liberar claims en Publicar</button>
     <button id="clear" type="button">Vaciar cola local</button>
     <p class="muted">
-      Modo actual: <strong>de a uno</strong>. Cada click en Procesar 1 hace un solo
-      vínculo, espera el refresh de GBP, y para. Claim solo reserva. Abrí Agregar
-      Registro. Si vaciaste la cola local sin saltar, liberá claims acá o en Vincular.
+      <strong>v0.2.0</strong>: un job por click. Submit real vía <code>__doPostBack</code> (como
+      el linker que anda). <strong>No</strong> marca Publicar hasta que vos confirmés que
+      está en la lista GBP. Reload extensión + recargar pestaña GBP.
     </p>
     <p id="err" class="err"></p>
     <script type="module" src="sidepanel.js"></script>
