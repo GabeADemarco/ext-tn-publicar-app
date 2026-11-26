@@ -1,11 +1,12 @@
 /**
- * GBP vinculación pages: fill one job (code + optional description check + TN ids).
- * Typing/autocomplete aligned with Publicador-vinculador-TN (prefix ** + human key events).
+ * GBP vinculación: fill one job into the Agregar Registro SKU autocomplete.
+ * Prefix ** + code (legacy linker). Clears ASP.NET TextBoxWatermark before typing.
  */
 (function () {
   "use strict";
 
   const AUTOCOMPLETE_SETTLE_MS = 600;
+  const WATERMARK_RE = /ingrese\s+texto|parciales|\*\*\s*c[oó]digo|\+\s*parciales/i;
 
   function sleep(ms) {
     return new Promise((r) => setTimeout(r, ms));
@@ -24,7 +25,6 @@
     return parts[parts.length - 1].trim();
   }
 
-  /** Codes to try in GBP SKU autocomplete (item_code first, then EAN if different). */
   function searchCodesFor(job) {
     const codes = [];
     const gbp = String(job.gbp_code || "").trim();
@@ -34,15 +34,107 @@
     return codes;
   }
 
-  async function typeTextLikeHuman(input, text, keyDelay) {
-    const delay = keyDelay == null ? 40 : keyDelay;
+  function setNativeValue(input, value) {
+    const proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
+    const desc = proto && Object.getOwnPropertyDescriptor(proto, "value");
+    if (desc && desc.set) desc.set.call(input, value);
+    else input.value = value;
+  }
+
+  function isVisible(el) {
+    if (!el || !el.getClientRects) return false;
+    const r = el.getClientRects();
+    if (!r.length) return false;
+    const style = window.getComputedStyle(el);
+    return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0";
+  }
+
+  function isWatermarkValue(value) {
+    return WATERMARK_RE.test(String(value || ""));
+  }
+
+  function stripWatermarkClasses(input) {
+    [
+      "TextBoxWatermark",
+      "ajax__textbox_watermark",
+      "Watermark",
+      "watermark",
+      "txtWatermark",
+    ].forEach((c) => input.classList.remove(c));
+  }
+
+  /** SKU field next to TN ids in Agregar Registro — not a random grid search box. */
+  function findSkuInput() {
+    const pid =
+      document.getElementById("tcPrincipal_tp_0_DEtnr_id") ||
+      document.querySelector('[id$="DEtnr_id"]');
+    const preferred = document.getElementById("tcPrincipal_tp_0_ACitem_id_act_txt");
+    if (preferred && isVisible(preferred)) return preferred;
+
+    const root = pid
+      ? pid.closest("table") ||
+        pid.closest("[id*='tcPrincipal']") ||
+        pid.closest("form") ||
+        document
+      : document;
+    const candidates = Array.prototype.slice.call(
+      root.querySelectorAll('input[type="text"], input:not([type])'),
+    );
+    const scored = [];
+    for (const el of candidates) {
+      if (!isVisible(el)) continue;
+      const id = String(el.id || "");
+      const name = String(el.name || "");
+      const tip = String(el.title || el.placeholder || el.value || "");
+      let score = 0;
+      if (/ACitem_id_act_txt$/i.test(id)) score += 50;
+      if (/ACitem_id/i.test(id) || /ACitem_id/i.test(name)) score += 30;
+      if (WATERMARK_RE.test(tip) || WATERMARK_RE.test(el.value || "")) score += 20;
+      if (pid && (el.compareDocumentPosition(pid) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+        score += 5;
+      }
+      if (score) scored.push({ el, score, id });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    if (scored[0]) return scored[0].el;
+    return null;
+  }
+
+  async function clearSkuInput(input) {
     input.focus();
-    input.value = "";
+    input.click();
+    await sleep(80);
+    stripWatermarkClasses(input);
+    setNativeValue(input, "");
+    input.dispatchEvent(new Event("focus", { bubbles: true }));
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(80);
+    // Watermark extender often restores hint on blur/change — force empty again.
+    if (isWatermarkValue(input.value) || input.value) {
+      stripWatermarkClasses(input);
+      setNativeValue(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    await sleep(40);
+    if (isWatermarkValue(input.value)) {
+      throw new Error(
+        "No pude limpiar el watermark del SKU («Ingrese texto a buscar…»). " +
+          "Hacé click manual en el campo Item y reintentá Procesar. id=" +
+          (input.id || "?"),
+      );
+    }
+  }
 
-    for (const ch of text) {
+  async function typeTextLikeHuman(input, text, keyDelay) {
+    const delay = keyDelay == null ? 40 : keyDelay;
+    await clearSkuInput(input);
+
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      const soFar = text.slice(0, i + 1);
       const code = ch.length === 1 ? ch.charCodeAt(0) : 0;
+
       input.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: ch,
@@ -63,7 +155,8 @@
           bubbles: true,
         }),
       );
-      input.value = input.value + ch;
+      // Always set the intended prefix (never append onto leftover watermark).
+      setNativeValue(input, soFar);
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(
         new KeyboardEvent("keyup", {
@@ -77,13 +170,36 @@
       );
       await sleep(delay);
     }
+
+    if (isWatermarkValue(input.value) || input.value !== text) {
+      stripWatermarkClasses(input);
+      setNativeValue(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
     input.dispatchEvent(new Event("change", { bubbles: true }));
+
+    if (input.value !== text) {
+      throw new Error(
+        "SKU field value mismatch after type. expected=[" +
+          text +
+          "] got=[" +
+          input.value +
+          "] id=" +
+          (input.id || "?"),
+      );
+    }
   }
 
   async function waitForAutocompleteVisible(timeout) {
     const limit = timeout || 12000;
-    const list = document.getElementById("ACitem_id_behavior_completionListElem");
-    if (!list) throw new Error("Autocomplete list not found (¿popup Agregar Registro abierto?)");
+    const list =
+      document.getElementById("ACitem_id_behavior_completionListElem") ||
+      document.querySelector('[id$="ACitem_id_behavior_completionListElem"]');
+    if (!list) {
+      throw new Error(
+        "Autocomplete list not found (¿popup Agregar Registro / campo Item abierto?)",
+      );
+    }
 
     const start = performance.now();
     while (performance.now() - start < limit) {
@@ -94,8 +210,8 @@
       await sleep(50);
     }
     throw new Error(
-      "Dropdown autocomplete no apareció (GBP suele requerir prefijo ** + código). " +
-        "Confirmá que el campo SKU es el del alta.",
+      "Dropdown autocomplete no apareció tras tipear **+código. " +
+        "Confirmá el campo Item del alta (no el buscador de la grilla).",
     );
   }
 
@@ -130,9 +246,7 @@
     }
 
     if (matches.length !== 1) {
-      throw new Error(
-        "Ambiguous autocomplete (" + matches.length + ") for " + wanted,
-      );
+      throw new Error("Ambiguous autocomplete (" + matches.length + ") for " + wanted);
     }
     return matches[0];
   }
@@ -159,8 +273,8 @@
       document.getElementById("tcPrincipal_tp_0_INtnr_variationID") ||
       document.querySelector('[id$="INtnr_variationID"]');
     if (!pid || !vid) throw new Error("TN id fields not found (open alta popup)");
-    pid.value = String(productId);
-    vid.value = String(variantId);
+    setNativeValue(pid, String(productId));
+    setNativeValue(vid, String(variantId));
     pid.dispatchEvent(new Event("input", { bubbles: true }));
     pid.dispatchEvent(new Event("change", { bubbles: true }));
     vid.dispatchEvent(new Event("input", { bubbles: true }));
@@ -183,7 +297,6 @@
   }
 
   async function tryPickCode(skuInput, code, wantDesc) {
-    // GBP item autocomplete: "**" + code (same as legacy linker).
     const typed = "**" + code;
     await typeTextLikeHuman(skuInput, typed);
     const list = await waitForAutocompleteVisible();
@@ -200,11 +313,12 @@
       throw new Error("Job missing tn_product_id / tn_variant_id");
     }
 
-    const skuInput =
-      document.querySelector("#tcPrincipal_tp_0_ACitem_id_act_txt") ||
-      document.querySelector('[id$="ACitem_id_act_txt"]');
+    const skuInput = findSkuInput();
     if (!skuInput) {
-      throw new Error("SKU field not found — open Agregar Registro / alta popup");
+      throw new Error(
+        "SKU/Item field not found — abrí Agregar Registro en wfmGenericEditNew " +
+          "hasta ver el campo con watermark «Ingrese texto a buscar / ** Código».",
+      );
     }
 
     const wantDesc = job.gbp_description || "";
@@ -226,7 +340,7 @@
     if (!ok) throw new Error("Agregar Registro button not found");
     ok.click();
     await sleep(500);
-    return { ok: true, used_code: codes[0] };
+    return { ok: true, used_code: codes[0], field_id: skuInput.id || "" };
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
