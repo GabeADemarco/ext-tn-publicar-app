@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TN Publicar · Vincular GBP",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Claims TN→GBP link jobs from ML-Publicar, fills GBP one-by-one, reports success. No stored credentials.",
   "permissions": ["storage", "alarms", "tabs", "sidePanel", "scripting"],
   "host_permissions": [
@@ -20,6 +20,15 @@
   },
   "side_panel": {
     "default_path": "sidepanel.html"
+  },
+  "commands": {
+    "open-side-panel": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+X",
+        "mac": "Command+Shift+X"
+      },
+      "description": "Abrir panel TN → GBP vincular"
+    }
   },
   "options_ui": {
     "page": "options.html",

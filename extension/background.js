@@ -9,7 +9,7 @@
 import { claimBatch, releaseClaims, reportFail, reportSuccess } from "./shared/api.js";
 import { loadSettings } from "./shared/config.js";
 
-const BUILD = "0.3.0-grid-verify";
+const BUILD = "0.3.1-hotkey-panel";
 
 async function enableSidePanel() {
   try {
@@ -21,6 +21,29 @@ async function enableSidePanel() {
 enableSidePanel();
 chrome.runtime.onInstalled.addListener(() => {
   enableSidePanel();
+});
+
+async function openSidePanelForActiveWindow() {
+  try {
+    const win = await chrome.windows.getCurrent();
+    if (win && win.id != null) {
+      await chrome.sidePanel.open({ windowId: win.id });
+      return;
+    }
+  } catch (_) {
+    /* fall through */
+  }
+  const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const tab = tabs && tabs[0];
+  if (tab && tab.windowId != null) {
+    await chrome.sidePanel.open({ windowId: tab.windowId });
+  }
+}
+
+chrome.commands.onCommand.addListener((command) => {
+  if (command === "open-side-panel") {
+    openSidePanelForActiveWindow().catch(() => {});
+  }
 });
 
 const GBP_TAB_URLS = [
