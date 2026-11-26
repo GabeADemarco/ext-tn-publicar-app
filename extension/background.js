@@ -1,13 +1,15 @@
 /**
- * Claim batch (no auto-start). Procesar 1 = fill + real ASP.NET postback (MAIN world).
- * Does NOT mark Publicar vinculado until operator confirms in the side panel.
+ * Claim batch (no auto-start).
+ * Procesar 1 (grid-first, like original linker):
+ *   wfmGeneric.aspx → Agregar Registro → EditNew fill+doPostBack →
+ *   verify row in grid by productId/variantId → reportSuccess if found.
  * Never auto-chains the queue.
  */
 
 import { claimBatch, releaseClaims, reportFail, reportSuccess } from "./shared/api.js";
 import { loadSettings } from "./shared/config.js";
 
-const BUILD = "0.2.1-chkSupport-queue-list";
+const BUILD = "0.3.0-grid-verify";
 
 async function enableSidePanel() {
   try {
@@ -35,9 +37,9 @@ const state = {
   status: "idle",
   stopReason: "",
   paused: false,
-  /** Job waiting for operator confirm after GBP submit attempt */
   pendingConfirm: null,
   lastProcessAt: 0,
+  lastVerify: null,
 };
 
 function broadcast() {
@@ -65,8 +67,10 @@ function publicState() {
           gbp_code: state.pendingConfirm.gbp_code,
           ean: state.pendingConfirm.ean,
           via: state.pendingConfirm.via || "",
+          verify: state.pendingConfirm.verify || null,
         }
       : null,
+    lastVerify: state.lastVerify,
     current: state.current
       ? {
           id: state.current.id,
@@ -88,14 +92,84 @@ function pushError(msg) {
   if (state.recentErrors.length > 8) state.recentErrors.shift();
 }
 
-async function findGbpTab() {
-  const tabs = await chrome.tabs.query({ url: GBP_TAB_URLS });
-  const usable = tabs.filter((t) => t.id != null && t.url);
-  if (!usable.length) return null;
-  return usable.find((t) => t.active) || usable[0];
+function isGridUrl(url) {
+  return /wfmGeneric\.aspx/i.test(String(url || "")) && !/EditNew/i.test(String(url || ""));
 }
 
-/** Prefer the frame that has the Agregar Registro SKU field (avoid multi-frame double-run). */
+function isEditNewUrl(url) {
+  return /wfmGenericEditNew\.aspx/i.test(String(url || ""));
+}
+
+async function findGridTab() {
+  const tabs = await chrome.tabs.query({ url: GBP_TAB_URLS });
+  const grids = tabs.filter((t) => t.id != null && isGridUrl(t.url));
+  if (!grids.length) return null;
+  return grids.find((t) => t.active) || grids[0];
+}
+
+async function findEditNewTab() {
+  const tabs = await chrome.tabs.query({ url: GBP_TAB_URLS });
+  const edits = tabs.filter((t) => t.id != null && isEditNewUrl(t.url));
+  if (!edits.length) return null;
+  return edits.find((t) => t.active) || edits[0];
+}
+
+async function ensureGridScript(tabId) {
+  await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    world: "MAIN",
+    files: ["injected/gbp-grid.js"],
+  });
+}
+
+async function gridCmd(tabId, cmd, args) {
+  await ensureGridScript(tabId);
+  const injected = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    world: "MAIN",
+    func: async (command, payload) => {
+      const api = window.__gaussGbpGrid || window.__gaussUnlink;
+      if (typeof api !== "function") {
+        return { ok: false, error: "__gaussGbpGrid missing in frame" };
+      }
+      return await api(command, payload || {});
+    },
+    args: [cmd, args || {}],
+  });
+  const results = (injected || []).map((row) => row && row.result).filter(Boolean);
+  const hit =
+    results.find((r) => r && r.ok) ||
+    results.find((r) => r && r.kind) ||
+    results[0] || { ok: false, error: "gridCmd sin resultado: " + cmd };
+  return hit;
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function waitForEditNew(timeoutMs) {
+  const limit = timeoutMs || 20000;
+  const start = Date.now();
+  while (Date.now() - start < limit) {
+    const tab = await findEditNewTab();
+    if (tab) return tab;
+    await sleep(300);
+  }
+  return null;
+}
+
+async function waitForEditNewGone(timeoutMs) {
+  const limit = timeoutMs || 45000;
+  const start = Date.now();
+  while (Date.now() - start < limit) {
+    const tab = await findEditNewTab();
+    if (!tab) return { closed: true };
+    await sleep(400);
+  }
+  return { closed: false, timed_out: true };
+}
+
 async function findSkuFrameId(tabId) {
   const injected = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
@@ -125,36 +199,12 @@ async function sendFillToGbp(tabId, frameId, job) {
     const raw = String(err && err.message ? err.message : err);
     if (/Receiving end does not exist|Could not establish connection/i.test(raw)) {
       throw new Error(
-        "Content script no responde en la frame GBP. Recargá wfmGenericEditNew " +
-          "después de reload de la extensión. Detalle: " +
+        "Content script no responde en EditNew. Recargá el popup después del reload de la extensión. " +
           raw,
       );
     }
     throw err;
   }
-}
-
-/** Turn on chkSupport in any frame so the GBP popup stays open (carga secuencial). */
-async function ensureChkSupportOn(tabId) {
-  const injected = await chrome.scripting.executeScript({
-    target: { tabId, allFrames: true },
-    world: "MAIN",
-    func: () => {
-      const chk = document.getElementById("chkSupport");
-      if (!chk) return { found: false };
-      if (chk.checked) return { found: true, already: true, checked: true };
-      chk.checked = true;
-      try {
-        chk.click();
-      } catch (_) {
-        /* ignore */
-      }
-      chk.dispatchEvent(new Event("change", { bubbles: true }));
-      return { found: true, enabled: true, checked: !!chk.checked };
-    },
-  });
-  const results = (injected || []).map((row) => row && row.result).filter(Boolean);
-  return results.find((r) => r && r.found) || { found: false };
 }
 
 async function runMainSubmit(tabId, productId, variantId) {
@@ -175,49 +225,61 @@ async function runMainSubmit(tabId, productId, variantId) {
     args: [productId, variantId],
   });
   const results = (injected || []).map((row) => row && row.result).filter(Boolean);
-  const hit = results.find((r) => r && r.ok) || results[0] || {
-    ok: false,
-    error: "executeScript sin resultado",
-  };
-  return hit;
+  return (
+    results.find((r) => r && r.ok) ||
+    results[0] || { ok: false, error: "executeScript sin resultado" }
+  );
 }
 
-function waitTabComplete(tabId, timeoutMs) {
-  const limit = timeoutMs || 30000;
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (info) => {
-      if (done) return;
-      done = true;
-      chrome.tabs.onUpdated.removeListener(onUpdated);
-      resolve(info);
-    };
-    const timer = setTimeout(() => finish({ timed_out: true }), limit);
-    function onUpdated(id, changeInfo) {
-      if (id !== tabId) return;
-      if (changeInfo.status === "complete") {
-        clearTimeout(timer);
-        // Small settle after complete
-        setTimeout(() => finish({ timed_out: false }), 800);
-      }
-    }
-    chrome.tabs.onUpdated.addListener(onUpdated);
-    // Already complete?
-    chrome.tabs.get(tabId).then((tab) => {
-      if (tab && tab.status === "complete") {
-        // Still wait a bit for async postback
-        setTimeout(() => {
-          clearTimeout(timer);
-          finish({ timed_out: false, already: true });
-        }, 2500);
-      }
-    }).catch(() => {});
+async function verifyOnGrid(gridTabId, productId, variantId) {
+  await gridCmd(gridTabId, "clickClearFilters", {});
+  await sleep(600);
+  const filters = await gridCmd(gridTabId, "setFilters", {
+    productId: String(productId),
+    variantId: String(variantId),
   });
+  if (!filters || !filters.ok) {
+    return {
+      ok: false,
+      error: (filters && filters.error) || "No pude setear filtros en la grilla",
+    };
+  }
+  const searched = await gridCmd(gridTabId, "clickSearch", {});
+  if (!searched || !searched.ok) {
+    return {
+      ok: false,
+      error: (searched && searched.error) || "No pude Buscar en la grilla",
+    };
+  }
+  await gridCmd(gridTabId, "waitSearchDone", {});
+  await sleep(400);
+  const inspect = await gridCmd(gridTabId, "inspectGrid", {
+    productId: String(productId),
+    variantId: String(variantId),
+  });
+  return inspect;
+}
+
+async function finishSuccess(job, meta) {
+  await reportSuccess(job.id);
+  if (state.queue.length && state.queue[0].id === job.id) {
+    state.queue.shift();
+  } else {
+    state.queue = state.queue.filter((j) => j.id !== job.id);
+  }
+  state.pendingConfirm = null;
+  state.paused = false;
+  state.lastVerify = meta || null;
+  state.status = state.queue.length ? "queued" : "idle";
+  state.stopReason = state.queue.length
+    ? "Verificado en grilla GBP. Pulsá Procesar 1 para el siguiente."
+    : "Verificado en grilla GBP. Cola vacía.";
+  broadcast();
 }
 
 /**
- * One job only: fill fields → MAIN doPostBack → wait → STOP for manual confirm.
- * Never reportSuccess here.
+ * Grid-first one job:
+ * list → Agregar Registro → fill EditNew → submit → verify filters on grid.
  */
 async function processOne() {
   if (state.busy) return { ok: false, error: "busy" };
@@ -225,7 +287,7 @@ async function processOne() {
     return {
       ok: false,
       error:
-        "Hay un job esperando confirmación. Confirmá vinculado o marcá fallo antes del siguiente.",
+        "Hay un job esperando confirmación manual. Confirmá o marcá fallo antes del siguiente.",
     };
   }
   const now = Date.now();
@@ -251,42 +313,96 @@ async function processOne() {
   broadcast();
 
   try {
-    const tab = await findGbpTab();
-    if (!tab) {
+    const grid = await findGridTab();
+    if (!grid) {
       throw new Error(
-        "No hay pestaña GBP abierta (wfmGeneric*). Abrí EditNew con Agregar Registro.",
+        "Abrí la grilla GBP: …/pastoriza/wfmGeneric.aspx (no el popup EditNew).",
       );
-    }
-    const sequential = await ensureChkSupportOn(tab.id);
-    if (!sequential.found) {
-      pushError(
-        "No encontré #chkSupport (carga secuencial). El popup puede cerrarse al guardar.",
-      );
-    } else if (!sequential.already && sequential.checked) {
-      state.stopReason = "Carga secuencial ON — el popup no debería cerrarse.";
-      broadcast();
     }
 
-    const frameId = await findSkuFrameId(tab.id);
-    const filled = await sendFillToGbp(tab.id, frameId, job);
+    state.stopReason = "Grilla: Abriendo Agregar Registro…";
+    broadcast();
+    const kind = await gridCmd(grid.id, "pageKind", {});
+    if (kind && kind.kind && kind.kind !== "list") {
+      throw new Error(
+        "La ventana activa no es la grilla (kind=" +
+          kind.kind +
+          "). Cerrá el popup y quedate en wfmGeneric.aspx.",
+      );
+    }
+
+    const inserted = await gridCmd(grid.id, "clickInsert", {});
+    if (!inserted || !inserted.ok) {
+      throw new Error(
+        (inserted && inserted.error) || "No pude clickear Agregar Registro en la grilla",
+      );
+    }
+
+    state.stopReason = "Esperando popup EditNew…";
+    broadcast();
+    const edit = await waitForEditNew(20000);
+    if (!edit) {
+      throw new Error(
+        "No apareció wfmGenericEditNew.aspx después de Agregar Registro.",
+      );
+    }
+    await sleep(800);
+
+    state.stopReason = "Completando formulario en popup…";
+    broadcast();
+    const frameId = await findSkuFrameId(edit.id);
+    const filled = await sendFillToGbp(edit.id, frameId, job);
     if (!filled || !filled.ok) {
       throw new Error((filled && filled.error) || "No se pudo completar el formulario GBP");
     }
 
-    const submitted = await runMainSubmit(tab.id, job.tn_product_id, job.tn_variant_id);
+    const submitted = await runMainSubmit(edit.id, job.tn_product_id, job.tn_variant_id);
     if (!submitted || !submitted.ok) {
       throw new Error(
         (submitted && submitted.error) ||
-          "Postback GBP falló (hace falta __doPostBack en MAIN, no click aislado)",
+          "Postback GBP falló (hace falta __doPostBack en MAIN)",
       );
     }
 
     state.status = "waiting_gbp";
-    state.stopReason = "Esperando refresh GBP (submit via " + (submitted.via || "?") + ")…";
+    state.stopReason =
+      "Submit OK (" + (submitted.via || "?") + "). Esperando cierre del popup…";
     broadcast();
-    await waitTabComplete(tab.id, 35000);
+    const gone = await waitForEditNewGone(45000);
+    if (!gone.closed) {
+      state.stopReason =
+        "El popup no se cerró solo; verifico igual en la grilla…";
+      broadcast();
+    }
 
-    // Keep job at head until operator confirms it appears in GBP list.
+    await sleep(700);
+    // Grid tab may have refreshed; re-resolve.
+    const gridAfter = (await findGridTab()) || grid;
+    state.stopReason = "Verificando en grilla (filtros productId/variantId)…";
+    broadcast();
+    const inspect = await verifyOnGrid(
+      gridAfter.id,
+      job.tn_product_id,
+      job.tn_variant_id,
+    );
+    state.lastVerify = inspect;
+
+    if (inspect && inspect.ok && Number(inspect.matchCount) >= 1) {
+      await finishSuccess(job, {
+        matchCount: inspect.matchCount,
+        via: submitted.via || "",
+        productId: job.tn_product_id,
+        variantId: job.tn_variant_id,
+      });
+      return {
+        ok: true,
+        verified: true,
+        matchCount: inspect.matchCount,
+        via: submitted.via,
+      };
+    }
+
+    // Not found — ask operator (manual confirm still available).
     state.pendingConfirm = {
       id: job.id,
       gbp_code: job.gbp_code,
@@ -294,14 +410,18 @@ async function processOne() {
       tn_product_id: job.tn_product_id,
       tn_variant_id: job.tn_variant_id,
       via: submitted.via || "",
+      verify: inspect || { ok: false },
     };
     state.status = "awaiting_confirm";
     state.stopReason =
-      "Submit enviado (" +
-      (submitted.via || "?") +
-      "). Revisá GBP: si el vínculo está, pulsá «Confirmar vinculado». " +
-      "Si no, «No se vinculó». No marco Publicar solo.";
-    return { ok: true, awaiting_confirm: true, via: submitted.via };
+      "Submit OK pero la grilla no muestra productId " +
+      job.tn_product_id +
+      " / variantId " +
+      job.tn_variant_id +
+      " (matchCount=" +
+      ((inspect && inspect.matchCount) || 0) +
+      "). Revisá a mano y confirmá o marcá fallo.";
+    return { ok: true, verified: false, inspect, awaiting_confirm: true };
   } catch (err) {
     const msg = String(err && err.message ? err.message : err);
     pushError(`job ${job.id} (${job.gbp_code || job.ean || "?"}): ${msg}`);
@@ -320,25 +440,13 @@ async function confirmSuccess() {
   if (state.busy) return { ok: false, error: "busy" };
   const job = state.pendingConfirm;
   if (!job) return { ok: false, error: "Nada para confirmar" };
+  const full = state.queue.find((j) => j.id === job.id) || job;
   try {
-    await reportSuccess(job.id);
+    await finishSuccess(full, { manual: true, via: job.via || "" });
   } catch (err) {
     pushError(String(err && err.message ? err.message : err));
     return { ok: false, error: state.lastError };
   }
-  // Drop from local queue if still at head
-  if (state.queue.length && state.queue[0].id === job.id) {
-    state.queue.shift();
-  } else {
-    state.queue = state.queue.filter((j) => j.id !== job.id);
-  }
-  state.pendingConfirm = null;
-  state.paused = false;
-  state.status = state.queue.length ? "queued" : "idle";
-  state.stopReason = state.queue.length
-    ? "Confirmado en Publicar. Pulsá Procesar 1 para el siguiente."
-    : "Confirmado. Cola vacía.";
-  broadcast();
   return { ok: true, remaining: state.queue.length };
 }
 
@@ -346,7 +454,7 @@ async function confirmFail() {
   if (state.busy) return { ok: false, error: "busy" };
   const job = state.pendingConfirm;
   if (!job) return { ok: false, error: "Nada para marcar fallido" };
-  const msg = "Operator: no se vinculó en GBP tras submit";
+  const msg = "Operator/grid: no se verificó el vínculo en GBP";
   try {
     await reportFail(job.id, msg);
   } catch (err) {
@@ -360,7 +468,7 @@ async function confirmFail() {
   state.pendingConfirm = null;
   state.paused = false;
   state.status = state.queue.length ? "queued" : "idle";
-  state.stopReason = "No marcado vinculado. Claim liberado. Pulsá Procesar 1 si queda cola.";
+  state.stopReason = "No marcado vinculado. Claim liberado.";
   pushError(`job ${job.id}: ${msg}`);
   broadcast();
   return { ok: true, remaining: state.queue.length };
@@ -391,9 +499,7 @@ async function claimOnly() {
     const jobs = (data && data.jobs) || [];
     state.queue = jobs;
     state.status = jobs.length ? "queued" : "idle";
-    if (!jobs.length) {
-      pushError("Claim OK pero 0 jobs.");
-    }
+    if (!jobs.length) pushError("Claim OK pero 0 jobs.");
     broadcast();
     return { ok: true, claimed: jobs.length, queued: jobs.length };
   } catch (err) {

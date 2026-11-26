@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TN Publicar · Vincular GBP",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Claims TN→GBP link jobs from ML-Publicar, fills GBP one-by-one, reports success. No stored credentials.",
   "permissions": ["storage", "alarms", "tabs", "sidePanel", "scripting"],
   "host_permissions": [

@@ -21,11 +21,11 @@ If the popup shows `idle · cola 0` right after claim with an error about the GB
 
 1. Publicar → TiendaNube → **Vincular** (pending live rows)
 2. Open GBP vinculaciones in this Chrome (Agregar Registro popup ready)
-3. Click the extension icon → **side panel** (must show `v0.2.0` + build `0.2.0-confirm-main-submit`).
-4. **Claim lote** reserves jobs only.
-5. **Procesar 1** fills one job and runs the real ASP.NET `__doPostBack` (MAIN world, same as the working linker). It **does not** mark Publicar yet.
-6. Check GBP list → **Sí — confirmar vinculado** or **No — no se vinculó**.
-7. Only then click Procesar 1 for the next job.
+3. Keep GBP **grid** open: `…/pastoriza/wfmGeneric.aspx` (not only the EditNew popup).
+4. Side panel must show `v0.3.0` + build `0.3.0-grid-verify`.
+5. **Claim lote** reserves jobs only.
+6. **Procesar 1** (one job): clicks **Agregar Registro** on the grid → fills EditNew → `__doPostBack` → filters the grid by productId/variantId → if the row appears, marks Publicar vinculado automatically.
+7. If verification finds 0 rows, the panel asks for manual confirm/fail.
 8. If you **Vaciar cola local** without skipping: **Liberar claims en Publicar** / Vincular UI.
 
 ## Publicar API

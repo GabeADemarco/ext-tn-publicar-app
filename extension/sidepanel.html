@@ -81,14 +81,15 @@
     </div>
 
     <button id="claim" type="button">1. Claim lote (no procesa)</button>
-    <button id="process" class="primary" type="button">2. Procesar 1 (llenar + postback)</button>
+    <button id="process" class="primary" type="button">2. Procesar 1 (grilla → popup → verificar)</button>
     <button id="skip" type="button">Saltar job actual (fail + release)</button>
     <button id="releaseServer" type="button">Liberar claims en Publicar</button>
     <button id="clear" type="button">Vaciar cola local</button>
     <p class="muted">
-      <strong>v0.2.1</strong>: Procesar 1 prende <code>chkSupport</code> (carga secuencial)
-      para que el popup no se cierre. Un job por click + confirmá en Publicar a mano.
-      Reload extensión + recargar ventana GBP.
+      <strong>v0.3.0</strong>: dejá abierta la grilla
+      <code>wfmGeneric.aspx</code>. Procesar 1 hace Agregar Registro → completa el
+      popup → verifica productId/variantId en la grilla → marca Publicar si aparece.
+      Confirmación manual solo si la verificación falla. Reload extensión + grilla.
     </p>
     <p id="err" class="err"></p>
     <script type="module" src="sidepanel.js"></script>
