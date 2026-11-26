@@ -3,8 +3,20 @@
  * Operator clicks Procesar to link GBP one-by-one and report success/fail.
  */
 
-import { claimBatch, reportFail, reportSuccess } from "./shared/api.js";
+import { claimBatch, releaseClaims, reportFail, reportSuccess } from "./shared/api.js";
 import { loadSettings } from "./shared/config.js";
+
+async function enableSidePanel() {
+  try {
+    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  } catch (_) {
+    /* older Chrome */
+  }
+}
+enableSidePanel();
+chrome.runtime.onInstalled.addListener(() => {
+  enableSidePanel();
+});
 
 const GBP_TAB_URLS = [
   "*://*.globalbluepoint.com/pastoriza/wfmGeneric*",
@@ -241,6 +253,25 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "EXT_SKIP_FAIL") {
     skipCurrentFail().then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === "EXT_RELEASE_SERVER") {
+    const scope = msg.scope === "all" ? "all" : "mine";
+    releaseClaims(scope)
+      .then((data) => {
+        sendResponse({
+          ok: true,
+          released: (data && data.released) || 0,
+          scope: (data && data.scope) || scope,
+        });
+      })
+      .catch((err) => {
+        sendResponse({
+          ok: false,
+          error: String(err && err.message ? err.message : err),
+        });
+      });
     return true;
   }
 

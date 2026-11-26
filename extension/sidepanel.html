@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>TN Vincular GBP</title>
+    <style>
+      body {
+        font: 13px/1.4 system-ui, sans-serif;
+        margin: 12px;
+        color: #111;
+        background: #fafafa;
+      }
+      h1 {
+        font-size: 14px;
+        margin: 0 0 4px;
+      }
+      button {
+        width: 100%;
+        margin: 4px 0;
+        padding: 8px;
+        cursor: pointer;
+      }
+      .muted {
+        color: #555;
+        font-size: 12px;
+      }
+      .err {
+        color: #a00;
+        white-space: pre-wrap;
+      }
+      #preview {
+        font-size: 12px;
+        white-space: pre-wrap;
+        margin: 6px 0;
+      }
+      #version {
+        font-size: 11px;
+        color: #666;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>TN → GBP vincular</h1>
+    <p id="version" class="muted">v…</p>
+    <p id="status" class="muted">…</p>
+    <p id="preview" class="muted"></p>
+    <button id="claim" type="button">1. Claim lote (no procesa)</button>
+    <button id="process" type="button">2. Procesar cola</button>
+    <button id="skip" type="button">Saltar job actual (fail + release)</button>
+    <button id="releaseServer" type="button">Liberar claims en Publicar</button>
+    <button id="clear" type="button">Vaciar cola local</button>
+    <p class="muted">
+      Claim solo reserva. Procesar escribe en GBP (<code>**</code> + código). Abrí
+      wfmGeneric* con Agregar Registro listo. Si vaciaste la cola local sin saltar,
+      liberá claims acá o en Vincular (app).
+    </p>
+    <p id="err" class="err"></p>
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>

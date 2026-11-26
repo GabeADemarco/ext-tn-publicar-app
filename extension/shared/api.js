@@ -52,3 +52,11 @@ export async function reportFail(jobId, error) {
     body: { error: String(error || "failed") },
   });
 }
+
+/** Release server-side claim leases (after Vaciar cola local without Skip). */
+export async function releaseClaims(scope = "mine") {
+  return request("/tiendanube/vincular/extension/release-claims", {
+    method: "POST",
+    body: { scope: scope === "all" ? "all" : "mine" },
+  });
+}

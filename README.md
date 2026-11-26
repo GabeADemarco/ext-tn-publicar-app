@@ -21,10 +21,11 @@ If the popup shows `idle · cola 0` right after claim with an error about the GB
 
 1. Publicar → TiendaNube → **Vincular** (pending live rows)
 2. Open GBP vinculaciones in this Chrome (Agregar Registro popup ready)
-3. Extension popup → **Claim lote** (reserves jobs only — does **not** type yet)
+3. Click the extension icon → **side panel** opens (shows `v0.1.x`). **Claim lote** reserves jobs only — does **not** type yet.
 4. When ready → **Procesar cola** (types `**` + gbp_code into GBP autocomplete, one-by-one)
 5. On error the queue **pauses** (job kept); fix UI and Procesar again, or **Saltar** to release that claim
-6. Each success → Publicar marks vinculado
+6. If you **Vaciar cola local** without skipping: use **Liberar claims en Publicar** in the panel, or **Liberar mis claims** on `/tiendanube/vincular`
+7. Each success → Publicar marks vinculado
 
 ## Publicar API
 
