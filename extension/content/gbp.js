@@ -1,26 +1,14 @@
 /**
  * GBP vinculación pages: fill one job (code + optional description check + TN ids).
- * Selectors aligned with the previous Gauss TN+GBP extension.
+ * Typing/autocomplete aligned with Publicador-vinculador-TN (prefix ** + human key events).
  */
 (function () {
   "use strict";
 
+  const AUTOCOMPLETE_SETTLE_MS = 600;
+
   function sleep(ms) {
     return new Promise((r) => setTimeout(r, ms));
-  }
-
-  function waitForSelector(sel, timeout) {
-    const limit = timeout || 15000;
-    const start = performance.now();
-    return new Promise((resolve, reject) => {
-      const tick = () => {
-        const el = document.querySelector(sel);
-        if (el) return resolve(el);
-        if (performance.now() - start > limit) return reject(new Error("Timeout: " + sel));
-        requestAnimationFrame(tick);
-      };
-      tick();
-    });
   }
 
   function normalizeText(value) {
@@ -36,53 +24,131 @@
     return parts[parts.length - 1].trim();
   }
 
-  async function pickAutocompleteExact(job) {
+  /** Codes to try in GBP SKU autocomplete (item_code first, then EAN if different). */
+  function searchCodesFor(job) {
+    const codes = [];
+    const gbp = String(job.gbp_code || "").trim();
+    const ean = String(job.ean || "").trim();
+    if (gbp) codes.push(gbp);
+    if (ean && ean !== gbp) codes.push(ean);
+    return codes;
+  }
+
+  async function typeTextLikeHuman(input, text, keyDelay) {
+    const delay = keyDelay == null ? 40 : keyDelay;
+    input.focus();
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+
+    for (const ch of text) {
+      const code = ch.length === 1 ? ch.charCodeAt(0) : 0;
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: ch,
+          code: "",
+          charCode: code,
+          keyCode: code,
+          which: code,
+          bubbles: true,
+        }),
+      );
+      input.dispatchEvent(
+        new KeyboardEvent("keypress", {
+          key: ch,
+          code: "",
+          charCode: code,
+          keyCode: code,
+          which: code,
+          bubbles: true,
+        }),
+      );
+      input.value = input.value + ch;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keyup", {
+          key: ch,
+          code: "",
+          charCode: code,
+          keyCode: code,
+          which: code,
+          bubbles: true,
+        }),
+      );
+      await sleep(delay);
+    }
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  async function waitForAutocompleteVisible(timeout) {
+    const limit = timeout || 12000;
     const list = document.getElementById("ACitem_id_behavior_completionListElem");
-    if (!list) throw new Error("Autocomplete list not found");
+    if (!list) throw new Error("Autocomplete list not found (¿popup Agregar Registro abierto?)");
 
     const start = performance.now();
-    while (performance.now() - start < 10000) {
+    while (performance.now() - start < limit) {
       const style = window.getComputedStyle(list);
       const visible =
         style.display !== "none" && style.visibility !== "hidden" && list.offsetHeight > 0;
-      if (visible && list.children.length) break;
+      if (visible && list.querySelectorAll("li").length) return list;
       await sleep(50);
     }
+    throw new Error(
+      "Dropdown autocomplete no apareció (GBP suele requerir prefijo ** + código). " +
+        "Confirmá que el campo SKU es el del alta.",
+    );
+  }
 
-    const wantCode = String(job.ean || job.gbp_code || "").trim();
-    const wantDesc = normalizeText(job.gbp_description);
-    const items = Array.prototype.slice.call(list.querySelectorAll("li, div, span"));
-    const candidates = [];
-    for (const el of items) {
-      const label = (el.textContent || "").replace(/\s+/g, " ").trim();
-      if (!label) continue;
+  function findExactAutocompleteItem(list, wantedSku, wantDesc) {
+    const wanted = String(wantedSku || "").trim();
+    const items = Array.prototype.slice.call(list.querySelectorAll("li"));
+    const seen = [];
+    let matches = items.filter((li) => {
+      const label = String(li.textContent || "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!label) return false;
       const code = skuFromAutocompleteLabel(label);
-      if (code !== wantCode) continue;
-      candidates.push({ el, label });
+      seen.push(code);
+      return code === wanted;
+    });
+
+    if (matches.length === 0) {
+      const sample = seen.slice(0, 8).join(" | ") || "(vacío)";
+      throw new Error(
+        "No autocomplete hit for code " + wanted + ". Sugerencias GBP: " + sample,
+      );
     }
 
-    if (candidates.length === 0) {
-      throw new Error("No autocomplete hit for code " + wantCode);
-    }
-
-    let chosen = candidates;
-    if (wantDesc && candidates.length > 1) {
-      const byDesc = candidates.filter((c) => normalizeText(c.label).includes(wantDesc));
-      if (byDesc.length === 1) chosen = byDesc;
-      else if (byDesc.length === 0) {
-        /* keep code-only candidates */
-      } else {
-        throw new Error("Multiple autocomplete hits for code+description");
+    if (wantDesc && matches.length > 1) {
+      const desc = normalizeText(wantDesc);
+      const byDesc = matches.filter((li) => normalizeText(li.textContent).includes(desc));
+      if (byDesc.length === 1) matches = byDesc;
+      else if (byDesc.length > 1) {
+        throw new Error("Multiple autocomplete hits for code+description: " + wanted);
       }
     }
 
-    if (chosen.length !== 1) {
-      throw new Error("Ambiguous autocomplete (" + chosen.length + ") for " + wantCode);
+    if (matches.length !== 1) {
+      throw new Error(
+        "Ambiguous autocomplete (" + matches.length + ") for " + wanted,
+      );
     }
+    return matches[0];
+  }
 
-    chosen[0].el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    chosen[0].el.click();
-    await sleep(200);
+  function selectAutocompleteItem(item) {
+    item.scrollIntoView({ block: "nearest" });
+    item.dispatchEvent(
+      new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }),
+    );
+    item.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }),
+    );
+    item.dispatchEvent(
+      new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }),
+    );
+    item.click();
   }
 
   function applyIds(productId, variantId) {
@@ -95,7 +161,9 @@
     if (!pid || !vid) throw new Error("TN id fields not found (open alta popup)");
     pid.value = String(productId);
     vid.value = String(variantId);
+    pid.dispatchEvent(new Event("input", { bubbles: true }));
     pid.dispatchEvent(new Event("change", { bubbles: true }));
+    vid.dispatchEvent(new Event("input", { bubbles: true }));
     vid.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
@@ -107,12 +175,27 @@
       const label = (el.value || el.textContent || el.title || "").replace(/\s+/g, " ");
       return /Agregar Registro|btnOk/i.test(label + " " + (el.id || ""));
     });
-    return ranked[0] || document.getElementById("btnOk");
+    return (
+      document.querySelector("#btnOk_pnlI, #btnOk") ||
+      ranked[0] ||
+      document.getElementById("btnOk")
+    );
+  }
+
+  async function tryPickCode(skuInput, code, wantDesc) {
+    // GBP item autocomplete: "**" + code (same as legacy linker).
+    const typed = "**" + code;
+    await typeTextLikeHuman(skuInput, typed);
+    const list = await waitForAutocompleteVisible();
+    await sleep(AUTOCOMPLETE_SETTLE_MS);
+    const item = findExactAutocompleteItem(list, code, wantDesc);
+    selectAutocompleteItem(item);
+    await sleep(300);
   }
 
   async function linkOne(job) {
-    const code = String(job.ean || job.gbp_code || "").trim();
-    if (!code) throw new Error("Job missing ean/gbp_code");
+    const codes = searchCodesFor(job);
+    if (!codes.length) throw new Error("Job missing gbp_code/ean");
     if (job.tn_product_id == null || job.tn_variant_id == null) {
       throw new Error("Job missing tn_product_id / tn_variant_id");
     }
@@ -124,31 +207,38 @@
       throw new Error("SKU field not found — open Agregar Registro / alta popup");
     }
 
-    skuInput.focus();
-    skuInput.value = "";
-    skuInput.dispatchEvent(new Event("input", { bubbles: true }));
-    for (const ch of code) {
-      skuInput.value += ch;
-      skuInput.dispatchEvent(new Event("input", { bubbles: true }));
-      skuInput.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: ch }));
-      await sleep(40);
+    const wantDesc = job.gbp_description || "";
+    let lastErr = null;
+    for (const code of codes) {
+      try {
+        await tryPickCode(skuInput, code, wantDesc);
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
     }
+    if (lastErr) throw lastErr;
 
-    await pickAutocompleteExact(job);
     applyIds(job.tn_product_id, job.tn_variant_id);
 
     const ok = findOkButton();
     if (!ok) throw new Error("Agregar Registro button not found");
     ok.click();
     await sleep(500);
-    return { ok: true };
+    return { ok: true, used_code: codes[0] };
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || msg.type !== "GBP_LINK_ONE") return;
     linkOne(msg.job || {})
       .then((r) => sendResponse(r))
-      .catch((err) => sendResponse({ ok: false, error: String(err && err.message ? err.message : err) }));
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          error: String(err && err.message ? err.message : err),
+        }),
+      );
     return true;
   });
 })();

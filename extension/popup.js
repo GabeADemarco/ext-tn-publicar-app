@@ -1,6 +1,7 @@
 function render(state) {
   const el = document.getElementById("status");
   const err = document.getElementById("err");
+  const preview = document.getElementById("preview");
   if (!state) {
     el.textContent = "Sin estado";
     return;
@@ -8,7 +9,22 @@ function render(state) {
   const cur = state.current
     ? ` · actual ${state.current.gbp_code || state.current.ean || state.current.id}`
     : "";
-  el.textContent = `${state.status} · cola ${state.queueLen}${cur}${state.busy ? " · busy" : ""}`;
+  const pause = state.paused ? " · PAUSED" : "";
+  el.textContent = `${state.status} · cola ${state.queueLen}${cur}${
+    state.busy ? " · busy" : ""
+  }${pause}`;
+
+  if (state.queuePreview && state.queuePreview.length) {
+    preview.textContent =
+      "Cola: " +
+      state.queuePreview
+        .map((j) => `${j.id}:${j.gbp_code || j.ean || "?"}`)
+        .join(", ") +
+      (state.queueLen > state.queuePreview.length ? "…" : "");
+  } else {
+    preview.textContent = "";
+  }
+
   const bits = [];
   if (state.stopReason) bits.push("STOP: " + state.stopReason);
   if (state.lastError) bits.push(state.lastError);
@@ -28,6 +44,15 @@ function refresh() {
   });
 }
 
+function pollWhileBusy() {
+  let n = 0;
+  const tick = setInterval(() => {
+    refresh();
+    n += 1;
+    if (n > 60) clearInterval(tick);
+  }, 700);
+}
+
 document.getElementById("claim").addEventListener("click", () => {
   document.getElementById("err").textContent = "";
   chrome.runtime.sendMessage({ type: "EXT_CLAIM" }, (resp) => {
@@ -39,14 +64,26 @@ document.getElementById("claim").addEventListener("click", () => {
       document.getElementById("err").textContent = resp.error || "claim failed";
     }
     refresh();
-    // Keep refreshing while linking so cola/status stay visible.
-    let n = 0;
-    const tick = setInterval(() => {
-      refresh();
-      n += 1;
-      if (n > 40) clearInterval(tick);
-    }, 700);
   });
+});
+
+document.getElementById("process").addEventListener("click", () => {
+  document.getElementById("err").textContent = "";
+  chrome.runtime.sendMessage({ type: "EXT_PROCESS" }, (resp) => {
+    if (chrome.runtime.lastError) {
+      document.getElementById("err").textContent = chrome.runtime.lastError.message;
+      return;
+    }
+    if (resp && !resp.ok) {
+      document.getElementById("err").textContent = resp.error || "process failed";
+    }
+    refresh();
+    pollWhileBusy();
+  });
+});
+
+document.getElementById("skip").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "EXT_SKIP_FAIL" }, () => refresh());
 });
 
 document.getElementById("clear").addEventListener("click", () => {

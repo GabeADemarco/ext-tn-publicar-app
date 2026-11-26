@@ -1,6 +1,6 @@
 /**
- * Queue: claim batch (default 10) from Publicar, process GBP one-by-one,
- * report success/fail per job.
+ * Queue: claim batch from Publicar (does NOT auto-start).
+ * Operator clicks Procesar to link GBP one-by-one and report success/fail.
  */
 
 import { claimBatch, reportFail, reportSuccess } from "./shared/api.js";
@@ -19,6 +19,7 @@ const state = {
   recentErrors: [],
   status: "idle",
   stopReason: "",
+  paused: false,
 };
 
 function broadcast() {
@@ -29,7 +30,13 @@ function publicState() {
   return {
     status: state.status,
     busy: state.busy,
+    paused: state.paused,
     queueLen: state.queue.length,
+    queuePreview: state.queue.slice(0, 5).map((j) => ({
+      id: j.id,
+      gbp_code: j.gbp_code,
+      ean: j.ean,
+    })),
     current: state.current
       ? {
           id: state.current.id,
@@ -55,9 +62,7 @@ async function findGbpTab() {
   const tabs = await chrome.tabs.query({ url: GBP_TAB_URLS });
   const usable = tabs.filter((t) => t.id != null && t.url);
   if (!usable.length) return null;
-  // Prefer the active GBP tab in the focused window, else first match.
-  const active = usable.find((t) => t.active) || usable[0];
-  return active;
+  return usable.find((t) => t.active) || usable[0];
 }
 
 async function sendToGbp(tabId, payload) {
@@ -77,7 +82,7 @@ async function sendToGbp(tabId, payload) {
 }
 
 async function processNext() {
-  if (state.busy) return;
+  if (state.busy || state.paused) return;
   if (!state.queue.length) {
     state.current = null;
     state.status = state.lastError ? "error" : "idle";
@@ -100,7 +105,7 @@ async function processNext() {
       throw new Error(
         "No hay pestaña GBP de vinculación abierta (wfmGeneric*). " +
           "Abrí p.ej. http://gbp101.globalbluepoint.com/pastoriza/wfmGenericEditNew.aspx " +
-          "y dejá el popup/alta de Agregar Registro listo.",
+          "con el popup Agregar Registro listo, y pulsá Procesar de nuevo.",
       );
     }
     const result = await sendToGbp(tab.id, job);
@@ -112,35 +117,32 @@ async function processNext() {
     state.status = "ok";
   } catch (err) {
     const msg = String(err && err.message ? err.message : err);
-    pushError(
-      `job ${job.id} (${job.gbp_code || job.ean || "?"}): ${msg}`,
-    );
+    pushError(`job ${job.id} (${job.gbp_code || job.ean || "?"}): ${msg}`);
     state.status = "error";
     if (fatalStop) {
-      // Keep remaining jobs local; do not release claims — operator can retry.
       state.stopReason = msg;
       state.busy = false;
       state.current = null;
+      state.paused = true;
+      state.status = "paused";
       broadcast();
       return;
     }
-    try {
-      await reportFail(job.id, msg);
-    } catch (failErr) {
-      pushError(
-        `reportFail ${job.id}: ${String(failErr && failErr.message ? failErr.message : failErr)}`,
-      );
-    }
-    state.queue.shift();
+    // Pause on link failure so the operator can fix GBP UI; keep job + claim.
+    state.stopReason = msg;
+    state.busy = false;
+    state.current = null;
+    state.paused = true;
+    state.status = "paused";
+    broadcast();
+    return;
   } finally {
-    if (!fatalStop) {
+    if (!fatalStop && state.status !== "paused") {
       state.busy = false;
       state.current = null;
       broadcast();
     }
   }
-
-  if (fatalStop) return;
 
   if (state.queue.length) {
     setTimeout(() => {
@@ -152,16 +154,22 @@ async function processNext() {
   }
 }
 
-async function claimAndRun() {
+/** Claim only — does not start linking until EXT_PROCESS. */
+async function claimOnly() {
   if (state.busy) return { ok: false, error: "busy" };
   if (state.queue.length) {
-    processNext();
-    return { ok: true, queued: state.queue.length };
+    return {
+      ok: true,
+      claimed: 0,
+      queued: state.queue.length,
+      note: "Ya hay cola local; usá Procesar o Vaciar.",
+    };
   }
   state.status = "claiming";
   state.lastError = "";
   state.recentErrors = [];
   state.stopReason = "";
+  state.paused = false;
   broadcast();
   try {
     const settings = await loadSettings();
@@ -173,14 +181,44 @@ async function claimAndRun() {
       pushError("Claim OK pero 0 jobs (¿no hay pendientes live sin vincular, o todos leased?).");
     }
     broadcast();
-    if (jobs.length) processNext();
-    return { ok: true, claimed: jobs.length };
+    return { ok: true, claimed: jobs.length, queued: jobs.length };
   } catch (err) {
     pushError(String(err && err.message ? err.message : err));
     state.status = "error";
     broadcast();
     return { ok: false, error: state.lastError };
   }
+}
+
+async function startProcess() {
+  if (state.busy) return { ok: false, error: "busy" };
+  if (!state.queue.length) {
+    return { ok: false, error: "Cola vacía — primero Claim lote." };
+  }
+  state.paused = false;
+  state.stopReason = "";
+  state.status = "queued";
+  broadcast();
+  processNext();
+  return { ok: true, queued: state.queue.length };
+}
+
+async function skipCurrentFail() {
+  if (state.busy) return { ok: false, error: "busy" };
+  if (!state.queue.length) return { ok: false, error: "Cola vacía" };
+  const job = state.queue[0];
+  const msg = state.lastError || "skipped by operator";
+  try {
+    await reportFail(job.id, msg);
+  } catch (err) {
+    pushError(`reportFail ${job.id}: ${String(err && err.message ? err.message : err)}`);
+  }
+  state.queue.shift();
+  state.paused = false;
+  state.stopReason = "";
+  state.status = state.queue.length ? "queued" : "idle";
+  broadcast();
+  return { ok: true, queued: state.queue.length };
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -192,7 +230,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === "EXT_CLAIM") {
-    claimAndRun().then(sendResponse);
+    claimOnly().then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === "EXT_PROCESS") {
+    startProcess().then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === "EXT_SKIP_FAIL") {
+    skipCurrentFail().then(sendResponse);
     return true;
   }
 
@@ -207,6 +255,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     state.lastError = "";
     state.recentErrors = [];
     state.stopReason = "";
+    state.paused = false;
     broadcast();
     sendResponse({ ok: true });
   }

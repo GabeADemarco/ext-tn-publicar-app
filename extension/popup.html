@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
   <head>
     <meta charset="utf-8" />
     <title>TN Vincular GBP</title>
@@ -7,7 +7,7 @@
       body {
         font: 13px/1.35 system-ui, sans-serif;
         margin: 12px;
-        min-width: 260px;
+        min-width: 280px;
         color: #111;
       }
       button {
@@ -24,14 +24,26 @@
         color: #a00;
         white-space: pre-wrap;
       }
+      #preview {
+        font-size: 12px;
+        white-space: pre-wrap;
+        margin: 6px 0;
+      }
     </style>
   </head>
   <body>
     <strong>TN → GBP vincular</strong>
     <p id="status" class="muted">…</p>
-    <button id="claim" type="button">Claim lote (default 10)</button>
+    <p id="preview" class="muted"></p>
+    <button id="claim" type="button">1. Claim lote (no procesa)</button>
+    <button id="process" type="button">2. Procesar cola</button>
+    <button id="skip" type="button">Saltar job actual (fail + release)</button>
     <button id="clear" type="button">Vaciar cola local</button>
-    <p class="muted">Sin credenciales: usá la sesión de ML-Publicar en este Chrome. Abrí vinculaciones GBP (gbp101/gbp83/… · wfmGeneric*) y recargá esa pestaña si acabás de (re)cargar la extensión.</p>
+    <p class="muted">
+      Claim solo reserva jobs. Procesar escribe en GBP (prefijo ** + código). Abrí
+      wfmGeneric* (gbp101/…) con Agregar Registro listo; recargá esa pestaña si
+      (re)cargaste la extensión.
+    </p>
     <p id="err" class="err"></p>
     <script type="module" src="popup.js"></script>
   </body>
