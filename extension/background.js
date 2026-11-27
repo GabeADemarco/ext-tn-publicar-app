@@ -9,7 +9,7 @@
 import { claimBatch, releaseClaims, reportFail, reportSuccess } from "./shared/api.js";
 import { loadSettings } from "./shared/config.js";
 
-const BUILD = "0.3.1-hotkey-panel";
+const BUILD = "0.3.2-no-chkSupport";
 
 async function enableSidePanel() {
   try {
