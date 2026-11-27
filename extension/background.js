@@ -9,7 +9,8 @@
 import { claimBatch, releaseClaims, reportFail, reportSuccess } from "./shared/api.js";
 import { loadSettings } from "./shared/config.js";
 
-const BUILD = "0.3.2-no-chkSupport";
+const BUILD = "0.3.4-persist-queue";
+const QUEUE_STORAGE_KEY = "tnExtQueueV1";
 
 async function enableSidePanel() {
   try {
@@ -66,8 +67,49 @@ const state = {
 };
 
 function broadcast() {
+  persistQueue().catch(() => {});
   chrome.runtime.sendMessage({ type: "EXT_STATE", state: publicState() }).catch(() => {});
 }
+
+async function persistQueue() {
+  try {
+    await chrome.storage.session.set({
+      [QUEUE_STORAGE_KEY]: {
+        queue: state.queue,
+        pendingConfirm: state.pendingConfirm,
+        status: state.status,
+        stopReason: state.stopReason,
+        paused: state.paused,
+        lastError: state.lastError,
+        recentErrors: state.recentErrors,
+      },
+    });
+  } catch (_) {
+    /* session storage unavailable */
+  }
+}
+
+async function restoreQueue() {
+  try {
+    const data = await chrome.storage.session.get(QUEUE_STORAGE_KEY);
+    const saved = data && data[QUEUE_STORAGE_KEY];
+    if (!saved || !Array.isArray(saved.queue)) return;
+    state.queue = saved.queue;
+    state.pendingConfirm = saved.pendingConfirm || null;
+    state.status =
+      saved.status ||
+      (state.pendingConfirm ? "awaiting_confirm" : state.queue.length ? "queued" : "idle");
+    state.stopReason = saved.stopReason || "";
+    state.paused = Boolean(saved.paused);
+    state.lastError = saved.lastError || "";
+    state.recentErrors = Array.isArray(saved.recentErrors) ? saved.recentErrors : [];
+    broadcast();
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+restoreQueue();
 
 function publicState() {
   return {
@@ -254,6 +296,18 @@ async function runMainSubmit(tabId, productId, variantId) {
   );
 }
 
+async function restoreGridFilters(gridTabId) {
+  // Procesar applies productId/variantId filters to verify — leave the grid usable after.
+  try {
+    await gridCmd(gridTabId, "clickClearFilters", {});
+    await sleep(400);
+    await gridCmd(gridTabId, "clickSearch", {});
+    await gridCmd(gridTabId, "waitSearchDone", {});
+  } catch (_) {
+    /* best-effort */
+  }
+}
+
 async function verifyOnGrid(gridTabId, productId, variantId) {
   await gridCmd(gridTabId, "clickClearFilters", {});
   await sleep(600);
@@ -262,6 +316,7 @@ async function verifyOnGrid(gridTabId, productId, variantId) {
     variantId: String(variantId),
   });
   if (!filters || !filters.ok) {
+    await restoreGridFilters(gridTabId);
     return {
       ok: false,
       error: (filters && filters.error) || "No pude setear filtros en la grilla",
@@ -269,6 +324,7 @@ async function verifyOnGrid(gridTabId, productId, variantId) {
   }
   const searched = await gridCmd(gridTabId, "clickSearch", {});
   if (!searched || !searched.ok) {
+    await restoreGridFilters(gridTabId);
     return {
       ok: false,
       error: (searched && searched.error) || "No pude Buscar en la grilla",
@@ -280,6 +336,7 @@ async function verifyOnGrid(gridTabId, productId, variantId) {
     productId: String(productId),
     variantId: String(variantId),
   });
+  await restoreGridFilters(gridTabId);
   return inspect;
 }
 
