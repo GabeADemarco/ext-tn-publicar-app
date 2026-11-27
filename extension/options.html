@@ -29,10 +29,20 @@
     <h1>TN Vincular GBP</h1>
     <label>
       ML-Publicar base URL (no trailing slash)
-      <input id="appBaseUrl" type="text" placeholder="http://127.0.0.1:8000" />
+      <input
+        id="appBaseUrl"
+        type="text"
+        placeholder="https://apps.gaussonline.com.ar/publicar"
+      />
     </label>
     <p style="color: #555; font-size: 12px">
-      Prod example: <code>https://apps.gaussonline.com.ar/publicar</code>
+      Default = prod
+      <code>https://apps.gaussonline.com.ar/publicar</code>. Local solo si estás
+      desarrollando: <code>http://127.0.0.1:8000</code>.
+    </p>
+    <p id="localWarn" style="display: none; color: #5c3b00; background: #fff4df; border: 1px solid #c47a00; padding: 8px; font-size: 12px">
+      Estás guardando una URL <strong>local</strong>. El claim no va a pegarle a
+      producción hasta que pongas la URL de apps.gaussonline.
     </p>
     <label>
       Claim batch size (1–20, default 10)

@@ -1,4 +1,14 @@
+import { loadSettings } from "./shared/config.js";
+
 const manifest = chrome.runtime.getManifest();
+
+async function refreshBaseUrlBanner() {
+  const settings = await loadSettings();
+  const baseEl = document.getElementById("baseUrl");
+  const warn = document.getElementById("localWarn");
+  if (baseEl) baseEl.textContent = `Publicar: ${settings.appBaseUrl}`;
+  if (warn) warn.style.display = settings.isLocal ? "block" : "none";
+}
 
 function render(state) {
   const el = document.getElementById("status");
@@ -9,6 +19,7 @@ function render(state) {
   const confirmText = document.getElementById("confirmText");
 
   version.textContent = `v${manifest.version} · ${(state && state.build) || "…"}`;
+  refreshBaseUrlBanner();
 
   if (!state) {
     el.textContent = "Sin estado";
