@@ -6,11 +6,19 @@
  * Never auto-chains the queue.
  */
 
-import { claimBatch, releaseClaims, reportFail, reportSuccess } from "./shared/api.js";
+import {
+  claimBatch,
+  heartbeat,
+  listClaims,
+  releaseClaims,
+  reportFail,
+  reportSuccess,
+} from "./shared/api.js";
 import { loadSettings } from "./shared/config.js";
 
-const BUILD = "0.3.4-persist-queue";
+const BUILD = "0.3.5-heartbeat";
 const QUEUE_STORAGE_KEY = "tnExtQueueV1";
+const HEARTBEAT_ALARM = "tn-heartbeat";
 
 async function enableSidePanel() {
   try {
@@ -110,6 +118,79 @@ async function restoreQueue() {
 }
 
 restoreQueue();
+
+function protectedJobIds() {
+  const ids = new Set();
+  if (state.pendingConfirm && state.pendingConfirm.id != null) {
+    ids.add(Number(state.pendingConfirm.id));
+  }
+  if (state.current && state.current.id != null) {
+    ids.add(Number(state.current.id));
+  }
+  return ids;
+}
+
+function workingJobId() {
+  if (state.pendingConfirm && state.pendingConfirm.id != null) {
+    return Number(state.pendingConfirm.id);
+  }
+  if (state.current && state.current.id != null && state.busy) {
+    return Number(state.current.id);
+  }
+  return null;
+}
+
+async function sendHeartbeat() {
+  const jobId = workingJobId();
+  if (jobId == null) return { ok: true, skipped: true };
+  try {
+    await heartbeat(jobId);
+    return { ok: true, job_id: jobId };
+  } catch (err) {
+    return {
+      ok: false,
+      error: String(err && err.message ? err.message : err),
+      job_id: jobId,
+    };
+  }
+}
+
+async function syncQueueWithClaims() {
+  const data = await listClaims();
+  const claimed = new Set(
+    (data && data.claims ? data.claims : []).map((c) => Number(c.id))
+  );
+  const keep = protectedJobIds();
+  const before = state.queue.length;
+  state.queue = state.queue.filter(
+    (j) => claimed.has(Number(j.id)) || keep.has(Number(j.id))
+  );
+  if (!state.queue.length && !state.pendingConfirm && !state.busy) {
+    state.status = "idle";
+    state.current = null;
+  } else if (state.pendingConfirm) {
+    state.status = "awaiting_confirm";
+  } else if (state.queue.length && state.status === "idle") {
+    state.status = "queued";
+  }
+  broadcast();
+  return {
+    ok: true,
+    removed: Math.max(0, before - state.queue.length),
+    remaining: state.queue.length,
+    claimed: claimed.size,
+  };
+}
+
+function ensureHeartbeatAlarm() {
+  chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 1 }).catch(() => {});
+}
+ensureHeartbeatAlarm();
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm && alarm.name === HEARTBEAT_ALARM) {
+    sendHeartbeat().catch(() => {});
+  }
+});
 
 function publicState() {
   return {
@@ -391,6 +472,7 @@ async function processOne() {
   state.stopReason = "";
   state.lastError = "";
   broadcast();
+  sendHeartbeat().catch(() => {});
 
   try {
     const grid = await findGridTab();
@@ -493,6 +575,7 @@ async function processOne() {
       verify: inspect || { ok: false },
     };
     state.status = "awaiting_confirm";
+    sendHeartbeat().catch(() => {});
     state.stopReason =
       "Submit OK pero la grilla no muestra productId " +
       job.tn_product_id +
@@ -645,13 +728,39 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === "EXT_RELEASE_SERVER") {
     const scope = msg.scope === "all" ? "all" : "mine";
     releaseClaims(scope)
-      .then((data) => {
+      .then(async (data) => {
+        let sync = null;
+        try {
+          sync = await syncQueueWithClaims();
+        } catch (_) {
+          /* keep local queue if sync fails */
+        }
         sendResponse({
           ok: true,
           released: (data && data.released) || 0,
+          skipped_working: (data && data.skipped_working) || 0,
+          skipped_ids: (data && data.skipped_ids) || [],
           scope: (data && data.scope) || scope,
+          sync,
         });
       })
+      .catch((err) => {
+        sendResponse({
+          ok: false,
+          error: String(err && err.message ? err.message : err),
+        });
+      });
+    return true;
+  }
+
+  if (msg.type === "EXT_HEARTBEAT") {
+    sendHeartbeat().then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === "EXT_SYNC_CLAIMS") {
+    syncQueueWithClaims()
+      .then(sendResponse)
       .catch((err) => {
         sendResponse({
           ok: false,
@@ -664,6 +773,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === "EXT_CLEAR_QUEUE") {
     if (state.busy) {
       sendResponse({ ok: false, error: "busy" });
+      return;
+    }
+    const keep = protectedJobIds();
+    if (keep.size && state.pendingConfirm) {
+      state.queue = state.queue.filter((j) => keep.has(Number(j.id)));
+      state.status = "awaiting_confirm";
+      state.stopReason = "Cola vaciada; se conservó el job en confirmación.";
+      broadcast();
+      sendResponse({ ok: true, kept_confirm: true });
       return;
     }
     state.queue = [];
