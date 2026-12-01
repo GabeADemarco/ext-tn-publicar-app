@@ -1,6 +1,7 @@
 import { loadSettings } from "./shared/config.js";
 
 const manifest = chrome.runtime.getManifest();
+const TICK_MS = 12000;
 
 async function refreshBaseUrlBanner() {
   const settings = await loadSettings();
@@ -39,13 +40,10 @@ function render(state) {
       const li = document.createElement("li");
       const code = j.gbp_code || j.ean || "?";
       const ean = j.ean || "—";
-      li.innerHTML =
-        `<strong>#${idx + 1}</strong> job ${j.id}<br>` +
-        `<span class="meta">EAN ${ean}</span><br>` +
-        `<span class="meta">código ${code}</span><br>` +
-        `<span class="meta">productId ${j.tn_product_id ?? "—"} · variantId ${
-          j.tn_variant_id ?? "—"
-        }</span>`;
+      const ids = `${j.tn_product_id ?? "—"}/${j.tn_variant_id ?? "—"}`;
+      const line = `#${idx + 1} · ${code} · EAN ${ean} · ${ids} · job ${j.id}`;
+      li.textContent = line;
+      li.title = line;
       preview.appendChild(li);
     });
     if (state.queueLen > state.queuePreview.length) {
@@ -92,6 +90,16 @@ function pollWhileBusy() {
     n += 1;
     if (n > 80) clearInterval(tick);
   }, 700);
+}
+
+function tickHeartbeatAndSync() {
+  chrome.runtime.sendMessage({ type: "EXT_HEARTBEAT" }, () => {
+    chrome.runtime.lastError;
+  });
+  chrome.runtime.sendMessage({ type: "EXT_SYNC_CLAIMS" }, (resp) => {
+    if (chrome.runtime.lastError) return;
+    if (resp && resp.ok && resp.removed > 0) refresh();
+  });
 }
 
 document.getElementById("claim").addEventListener("click", () => {
@@ -150,7 +158,11 @@ document.getElementById("releaseServer").addEventListener("click", () => {
     if (resp && !resp.ok) {
       document.getElementById("err").textContent = resp.error || "release failed";
     } else if (resp) {
-      document.getElementById("err").textContent = `Liberados en Publicar: ${resp.released ?? 0}`;
+      const skipped = resp.skipped_working
+        ? ` · en proceso conservados: ${resp.skipped_working}`
+        : "";
+      document.getElementById("err").textContent =
+        `Liberados en Publicar: ${resp.released ?? 0}${skipped}`;
     }
     refresh();
   });
@@ -165,3 +177,5 @@ chrome.runtime.onMessage.addListener((msg) => {
 });
 
 refresh();
+setInterval(tickHeartbeatAndSync, TICK_MS);
+tickHeartbeatAndSync();

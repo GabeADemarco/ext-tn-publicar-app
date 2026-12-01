@@ -4,11 +4,31 @@
     <meta charset="utf-8" />
     <title>TN Vincular GBP</title>
     <style>
+      html,
       body {
-        font: 13px/1.4 system-ui, sans-serif;
-        margin: 12px;
+        height: 100%;
+      }
+      body {
+        font: 13px/1.35 system-ui, sans-serif;
+        margin: 0;
         color: #111;
         background: #fafafa;
+        display: flex;
+        flex-direction: column;
+        min-height: 100%;
+        box-sizing: border-box;
+      }
+      .top {
+        flex: 0 0 auto;
+        padding: 12px 12px 8px;
+        border-bottom: 1px solid #e5e5e5;
+        background: #fafafa;
+      }
+      .queue-wrap {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: auto;
+        padding: 8px 12px 12px;
       }
       h1 {
         font-size: 14px;
@@ -36,32 +56,35 @@
       .err {
         color: #a00;
         white-space: pre-wrap;
+        font-size: 12px;
+        margin: 6px 0 0;
       }
       #preview {
         font-size: 12px;
-        margin: 6px 0;
+        margin: 0;
         padding: 0;
         list-style: none;
       }
       #preview li {
         border: 1px solid #ddd;
         border-radius: 4px;
-        padding: 6px 8px;
-        margin: 0 0 6px;
+        padding: 4px 8px;
+        margin: 0 0 4px;
         background: #fff;
-        line-height: 1.35;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        line-height: 1.4;
       }
       #preview .meta {
         color: #555;
         font-size: 11px;
       }
-      #version {
-        font-size: 11px;
-        color: #666;
-      }
+      #version,
       #baseUrl {
         font-size: 11px;
-        color: #555;
+        color: #666;
+        margin: 0 0 2px;
         word-break: break-all;
       }
       #localWarn {
@@ -80,43 +103,49 @@
         background: #fff8e6;
         display: none;
       }
+      .hint {
+        margin: 8px 0 0;
+        color: #555;
+        font-size: 11px;
+      }
     </style>
   </head>
   <body>
-    <h1>TN → GBP vincular</h1>
-    <p id="version" class="muted">v…</p>
-    <p id="baseUrl" class="muted">Publicar: …</p>
-    <p id="localWarn">
-      Esta extensión está apuntando a <strong>local</strong> (127.0.0.1 / localhost),
-      no a producción. El claim va a pegarle a tu máquina, no a
-      <code>apps.gaussonline.com.ar/publicar</code>.
-      Cambiá la URL en <strong>Opciones</strong> de la extensión si querés el live.
-    </p>
-    <p id="status" class="muted">…</p>
-    <ul id="preview" class="muted"></ul>
+    <div class="top">
+      <h1>TN → GBP vincular</h1>
+      <p id="version" class="muted">v…</p>
+      <p id="baseUrl" class="muted">Publicar: …</p>
+      <p id="localWarn">
+        Esta extensión está apuntando a <strong>local</strong> (127.0.0.1 / localhost),
+        no a producción. El claim va a pegarle a tu máquina, no a
+        <code>apps.gaussonline.com.ar/publicar</code>.
+        Cambiá la URL en <strong>Opciones</strong> de la extensión si querés el live.
+      </p>
+      <p id="status" class="muted">…</p>
 
-    <div id="confirmBox">
-      <p class="muted" id="confirmText">¿Apareció el vínculo en GBP?</p>
-      <button id="confirmOk" class="ok" type="button">Sí — confirmar vinculado en Publicar</button>
-      <button id="confirmFail" class="warn" type="button">No — no se vinculó (liberar claim)</button>
+      <div id="confirmBox">
+        <p class="muted" id="confirmText">¿Apareció el vínculo en GBP?</p>
+        <button id="confirmOk" class="ok" type="button">Sí — confirmar vinculado en Publicar</button>
+        <button id="confirmFail" class="warn" type="button">No — no se vinculó (liberar claim)</button>
+      </div>
+
+      <button id="claim" type="button">1. Claim lote (no procesa)</button>
+      <button id="process" class="primary" type="button">2. Procesar 1 (grilla → popup → verificar)</button>
+      <button id="skip" type="button">Saltar job actual (fail + release)</button>
+      <button id="releaseServer" type="button">Liberar claims en Publicar</button>
+      <button id="clear" type="button">Vaciar cola local</button>
+      <p class="hint">
+        <strong>v0.3.5</strong>: heartbeat mientras procesás/confirmás (Liberar en la app
+        no suelta ese job); sincroniza cola si liberás claims; lista compacta abajo
+        (agrandá el panel para leer más). Atajo <code>Ctrl+Shift+X</code>.
+      </p>
+      <p id="err" class="err"></p>
     </div>
 
-    <button id="claim" type="button">1. Claim lote (no procesa)</button>
-    <button id="process" class="primary" type="button">2. Procesar 1 (grilla → popup → verificar)</button>
-    <button id="skip" type="button">Saltar job actual (fail + release)</button>
-    <button id="releaseServer" type="button">Liberar claims en Publicar</button>
-    <button id="clear" type="button">Vaciar cola local</button>
-    <p class="muted">
-      <strong>v0.3.4</strong>: default Publicar = prod; avisa si quedó en local;
-      tras verificar no deja la grilla filtrada; cola local persiste si Chrome
-      reinicia el service worker.
-      Ya no tilda «carga secuencial / no cerrar». Atajo
-      <code>Ctrl+Shift+X</code> (configurable en
-      <code>chrome://extensions/shortcuts</code>). Dejá abierta la grilla
-      <code>wfmGeneric.aspx</code>. Procesar 1: Agregar Registro → popup → verifica
-      en grilla → marca Publicar si aparece.
-    </p>
-    <p id="err" class="err"></p>
+    <div class="queue-wrap">
+      <ul id="preview" class="muted"></ul>
+    </div>
+
     <script type="module" src="sidepanel.js"></script>
   </body>
 </html>

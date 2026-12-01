@@ -53,6 +53,19 @@ export async function reportFail(jobId, error) {
   });
 }
 
+/** Mark job in-progress so Publicar Liberar skips it (~90s TTL on server). */
+export async function heartbeat(jobId) {
+  return request(`/tiendanube/vincular/extension/${jobId}/heartbeat`, {
+    method: "POST",
+    body: {},
+  });
+}
+
+/** Active claims for this operator (sync local queue after Liberar in the app). */
+export async function listClaims() {
+  return request("/tiendanube/vincular/extension/claims");
+}
+
 /** Release server-side claim leases (after Vaciar cola local without Skip). */
 export async function releaseClaims(scope = "mine") {
   return request("/tiendanube/vincular/extension/release-claims", {
