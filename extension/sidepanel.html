@@ -129,15 +129,17 @@
         <button id="confirmFail" class="warn" type="button">No — no se vinculó (liberar claim)</button>
       </div>
 
-      <button id="claim" type="button">1. Claim lote (no procesa)</button>
+      <button id="claim" type="button">1. Claim lote (no procesa) · Ctrl+Shift+Q</button>
       <button id="process" class="primary" type="button">2. Procesar 1 (grilla → popup → verificar)</button>
+      <button id="processQueue" type="button">3. Procesar cola en cadena · Ctrl+Shift+S</button>
       <button id="skip" type="button">Saltar job actual (fail + release)</button>
       <button id="releaseServer" type="button">Liberar claims en Publicar</button>
       <button id="clear" type="button">Vaciar cola local</button>
       <p class="hint">
-        <strong>v0.3.5</strong>: heartbeat mientras procesás/confirmás (Liberar en la app
-        no suelta ese job); sincroniza cola si liberás claims; lista compacta abajo
-        (agrandá el panel para leer más). Atajo <code>Ctrl+Shift+X</code>.
+        <strong>v0.3.6</strong>: <code>Ctrl+Shift+Q</code> claim ·
+        <code>Ctrl+Shift+S</code> cadena (10&nbsp;s entre jobs; otra vez = detener) ·
+        <code>Ctrl+Shift+X</code> panel. Al terminar la cola o al frenar por
+        confirm/error/stop suena el chime. Heartbeat sigue protegiendo Liberar.
       </p>
       <p id="err" class="err"></p>
     </div>

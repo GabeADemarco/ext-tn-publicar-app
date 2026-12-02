@@ -30,9 +30,22 @@ function render(state) {
     ? ` · actual ${state.current.gbp_code || state.current.ean || state.current.id}`
     : "";
   const pause = state.paused ? " · PAUSED" : "";
+  const batch = state.batchRunning
+    ? state.batchGapUntil
+      ? " · CADENA (espera)"
+      : " · CADENA"
+    : "";
   el.textContent = `${state.status} · cola ${state.queueLen}${cur}${
     state.busy ? " · busy" : ""
-  }${pause}`;
+  }${pause}${batch}`;
+
+  const queueBtn = document.getElementById("processQueue");
+  if (queueBtn) {
+    queueBtn.textContent = state.batchRunning
+      ? "3. Detener cadena · Ctrl+Shift+S"
+      : "3. Procesar cola en cadena · Ctrl+Shift+S";
+    queueBtn.classList.toggle("warn", Boolean(state.batchRunning));
+  }
 
   preview.replaceChildren();
   if (state.queuePreview && state.queuePreview.length) {
@@ -125,6 +138,21 @@ document.getElementById("process").addEventListener("click", () => {
     }
     if (resp && !resp.ok) {
       document.getElementById("err").textContent = resp.error || "process failed";
+    }
+    refresh();
+    pollWhileBusy();
+  });
+});
+
+document.getElementById("processQueue").addEventListener("click", () => {
+  document.getElementById("err").textContent = "";
+  chrome.runtime.sendMessage({ type: "EXT_PROCESS_QUEUE" }, (resp) => {
+    if (chrome.runtime.lastError) {
+      document.getElementById("err").textContent = chrome.runtime.lastError.message;
+      return;
+    }
+    if (resp && !resp.ok) {
+      document.getElementById("err").textContent = resp.error || "process queue failed";
     }
     refresh();
     pollWhileBusy();

@@ -23,11 +23,12 @@ If the popup shows `idle · cola 0` right after claim with an error about the GB
 1. Publicar → TiendaNube → **Vincular** (pending live rows)
 2. Open GBP vinculaciones in this Chrome (Agregar Registro popup ready)
 3. Keep GBP **grid** open: `…/pastoriza/wfmGeneric.aspx` (not only the EditNew popup).
-4. Side panel must show `v0.3.5` and the Publicar base URL (prod by default). Default hotkey **Ctrl+Shift+X** (⌘⇧X on Mac) opens the panel — change it in `chrome://extensions/shortcuts`. The extension does **not** tick GBP «carga secuencial / no cerrar» (`chkSupport`). After verify, filters on the GBP grid are cleared again so the list is not left empty. While processing/confirming it heartbeats so **Liberar** in Publicar skips that job; the side panel also syncs the local queue against active claims.
-5. **Claim lote** reserves jobs only.
+4. Side panel must show `v0.3.6` and the Publicar base URL (prod by default). Hotkeys (change in `chrome://extensions/shortcuts`): **Ctrl+Shift+X** opens the panel, **Ctrl+Shift+Q** claims a batch, **Ctrl+Shift+S** starts/stops queue processing. The extension does **not** tick GBP «carga secuencial / no cerrar» (`chkSupport`). After verify, filters on the GBP grid are cleared again so the list is not left empty. While processing/confirming it heartbeats so **Liberar** in Publicar skips that job; the side panel also syncs the local queue against active claims.
+5. **Claim lote** (`Ctrl+Shift+Q`) reserves jobs only.
 6. **Procesar 1** (one job): clicks **Agregar Registro** on the grid → fills EditNew → `__doPostBack` → filters the grid by productId/variantId → if the row appears, marks Publicar vinculado automatically.
-7. If verification finds 0 rows, the panel asks for manual confirm/fail.
-8. If you **Vaciar cola local** without skipping: **Liberar claims en Publicar** / Vincular UI.
+7. **Procesar cola en cadena** (`Ctrl+Shift+S`): runs the whole local queue one-by-one with a **10 s** pause after each finished job before the next. Press **S** again to stop. Stops (and plays a short Windows Background chime) when the queue is empty, on manual confirm, on error, or on cancel. Single «Procesar 1» still does not auto-chain.
+8. If verification finds 0 rows, the panel asks for manual confirm/fail (chain stops + chime).
+9. If you **Vaciar cola local** without skipping: **Liberar claims en Publicar** / Vincular UI.
 
 ## Publicar API
 
