@@ -1,9 +1,10 @@
 /**
- * Claim batch (no auto-start).
+ * Claim batch (no auto-start by default).
  * Procesar 1 (grid-first, like original linker):
  *   wfmGeneric.aspx → Agregar Registro → EditNew fill+doPostBack →
  *   verify row in grid by productId/variantId → reportSuccess if found.
- * Never auto-chains the queue.
+ * Ctrl+Shift+S runs the local queue in a chain with a gap between jobs;
+ * single «Procesar 1» still does not auto-chain.
  */
 
 import {
@@ -16,9 +17,12 @@ import {
 } from "./shared/api.js";
 import { loadSettings } from "./shared/config.js";
 
-const BUILD = "0.3.5-heartbeat";
+const BUILD = "0.3.6-hotkeys-batch";
 const QUEUE_STORAGE_KEY = "tnExtQueueV1";
 const HEARTBEAT_ALARM = "tn-heartbeat";
+const BATCH_GAP_MS = 10_000;
+const DONE_SOUND = "sounds/windows-background.wav";
+const OFFSCREEN_URL = "offscreen.html";
 
 async function enableSidePanel() {
   try {
@@ -52,8 +56,207 @@ async function openSidePanelForActiveWindow() {
 chrome.commands.onCommand.addListener((command) => {
   if (command === "open-side-panel") {
     openSidePanelForActiveWindow().catch(() => {});
+    return;
+  }
+  if (command === "claim-batch") {
+    openSidePanelForActiveWindow()
+      .catch(() => {})
+      .finally(() => {
+        claimOnly().catch(() => {});
+      });
+    return;
+  }
+  if (command === "process-queue") {
+    openSidePanelForActiveWindow()
+      .catch(() => {})
+      .finally(() => {
+        toggleProcessQueue().catch(() => {});
+      });
   }
 });
+
+async function ensureOffscreenDocument() {
+  try {
+    if (chrome.runtime.getContexts) {
+      const existing = await chrome.runtime.getContexts({
+        contextTypes: ["OFFSCREEN_DOCUMENT"],
+        documentUrls: [chrome.runtime.getURL(OFFSCREEN_URL)],
+      });
+      if (existing && existing.length) return;
+    }
+  } catch (_) {
+    /* fall through to create */
+  }
+  try {
+    await chrome.offscreen.createDocument({
+      url: OFFSCREEN_URL,
+      reasons: ["AUDIO_PLAYBACK"],
+      justification: "Play queue-done / batch-stop chime for TN Vincular operators",
+    });
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err);
+    if (!/already|exist/i.test(msg)) {
+      /* ignore; playback is best-effort */
+    }
+  }
+}
+
+async function playDoneSound() {
+  try {
+    await ensureOffscreenDocument();
+    await chrome.runtime.sendMessage({
+      type: "OFFSCREEN_PLAY",
+      src: DONE_SOUND,
+    });
+  } catch (_) {
+    /* side panel / offscreen may be unavailable */
+  }
+}
+
+async function waitBatchGap(ms) {
+  const until = Date.now() + Math.max(0, Number(ms) || 0);
+  state.batchGapUntil = until;
+  broadcast();
+  while (Date.now() < until) {
+    if (state.batchCancel) break;
+    await sleep(250);
+  }
+  state.batchGapUntil = 0;
+  broadcast();
+}
+
+/**
+ * Stop an in-flight batch chain (confirm / error / cancel / empty).
+ * Plays the done chime for both full completion and problem stops.
+ */
+async function stopBatch(reason, { playSound = true } = {}) {
+  state.batchRunning = false;
+  state.batchCancel = false;
+  state.batchGapUntil = 0;
+  if (reason) state.stopReason = reason;
+  broadcast();
+  if (playSound) await playDoneSound();
+}
+
+async function processQueueBatch() {
+  if (state.batchRunning) {
+    return { ok: false, error: "batch already running" };
+  }
+  if (state.busy) return { ok: false, error: "busy" };
+  if (state.pendingConfirm) {
+    return {
+      ok: false,
+      error:
+        "Hay un job esperando confirmación manual. Confirmá o marcá fallo antes de la cadena.",
+    };
+  }
+  if (!state.queue.length) {
+    return { ok: false, error: "Cola vacía — primero Claim lote (Ctrl+Shift+Q)." };
+  }
+
+  state.batchRunning = true;
+  state.batchCancel = false;
+  state.paused = false;
+  state.stopReason = "Cadena: procesando cola…";
+  broadcast();
+
+  let finishedCleanly = false;
+  try {
+    while (state.queue.length) {
+      if (state.batchCancel) {
+        await stopBatch("Cadena detenida (Ctrl+Shift+S).", { playSound: true });
+        finishedCleanly = true;
+        return { ok: true, stopped: "cancel", remaining: state.queue.length };
+      }
+      if (state.pendingConfirm) {
+        await stopBatch(
+          "Cadena pausada: confirmación manual requerida.",
+          { playSound: true },
+        );
+        finishedCleanly = true;
+        return {
+          ok: true,
+          stopped: "awaiting_confirm",
+          remaining: state.queue.length,
+        };
+      }
+
+      const result = await processOne({ fromBatch: true });
+      if (state.batchCancel) {
+        await stopBatch("Cadena detenida (Ctrl+Shift+S).", { playSound: true });
+        finishedCleanly = true;
+        return { ok: true, stopped: "cancel", remaining: state.queue.length };
+      }
+      if (!result || !result.ok) {
+        await stopBatch(
+          (result && result.error) || state.stopReason || "Cadena detenida por error.",
+          { playSound: true },
+        );
+        finishedCleanly = true;
+        return {
+          ok: false,
+          error: (result && result.error) || state.lastError || "batch failed",
+          remaining: state.queue.length,
+        };
+      }
+      if (result.awaiting_confirm || state.pendingConfirm) {
+        await stopBatch(
+          state.stopReason || "Cadena pausada: confirmación manual requerida.",
+          { playSound: true },
+        );
+        finishedCleanly = true;
+        return {
+          ok: true,
+          stopped: "awaiting_confirm",
+          remaining: state.queue.length,
+        };
+      }
+      if (!state.queue.length) {
+        await stopBatch("Cola completa. Cadena finalizada.", { playSound: true });
+        finishedCleanly = true;
+        return { ok: true, stopped: "empty", remaining: 0 };
+      }
+
+      state.stopReason = `Cadena: espera ${BATCH_GAP_MS / 1000}s antes del siguiente…`;
+      broadcast();
+      await waitBatchGap(BATCH_GAP_MS);
+      if (state.batchCancel) {
+        await stopBatch("Cadena detenida durante la espera.", { playSound: true });
+        finishedCleanly = true;
+        return { ok: true, stopped: "cancel", remaining: state.queue.length };
+      }
+    }
+
+    await stopBatch("Cola completa. Cadena finalizada.", { playSound: true });
+    finishedCleanly = true;
+    return { ok: true, stopped: "empty", remaining: 0 };
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err);
+    pushError(`cadena: ${msg}`);
+    await stopBatch(msg || "Cadena detenida por error inesperado.", {
+      playSound: true,
+    });
+    finishedCleanly = true;
+    return { ok: false, error: msg };
+  } finally {
+    if (!finishedCleanly) {
+      state.batchRunning = false;
+      state.batchCancel = false;
+      state.batchGapUntil = 0;
+      broadcast();
+    }
+  }
+}
+
+async function toggleProcessQueue() {
+  if (state.batchRunning) {
+    state.batchCancel = true;
+    state.stopReason = "Deteniendo cadena…";
+    broadcast();
+    return { ok: true, stopping: true };
+  }
+  return processQueueBatch();
+}
 
 const GBP_TAB_URLS = [
   "*://*.globalbluepoint.com/pastoriza/wfmGeneric*",
@@ -72,6 +275,9 @@ const state = {
   pendingConfirm: null,
   lastProcessAt: 0,
   lastVerify: null,
+  batchRunning: false,
+  batchCancel: false,
+  batchGapUntil: 0,
 };
 
 function broadcast() {
@@ -227,6 +433,10 @@ function publicState() {
     lastError: state.lastError,
     recentErrors: state.recentErrors.slice(-5),
     stopReason: state.stopReason,
+    batchRunning: state.batchRunning,
+    batchCancel: state.batchCancel,
+    batchGapUntil: state.batchGapUntil,
+    batchGapSec: BATCH_GAP_MS / 1000,
   };
 }
 
@@ -432,9 +642,15 @@ async function finishSuccess(job, meta) {
   state.paused = false;
   state.lastVerify = meta || null;
   state.status = state.queue.length ? "queued" : "idle";
-  state.stopReason = state.queue.length
-    ? "Verificado en grilla GBP. Pulsá Procesar 1 para el siguiente."
-    : "Verificado en grilla GBP. Cola vacía.";
+  if (state.batchRunning) {
+    state.stopReason = state.queue.length
+      ? "Verificado en grilla GBP. Cadena continúa…"
+      : "Verificado en grilla GBP. Cola vacía.";
+  } else {
+    state.stopReason = state.queue.length
+      ? "Verificado en grilla GBP. Pulsá Procesar 1 / Ctrl+Shift+S para el siguiente."
+      : "Verificado en grilla GBP. Cola vacía.";
+  }
   broadcast();
 }
 
@@ -442,7 +658,7 @@ async function finishSuccess(job, meta) {
  * Grid-first one job:
  * list → Agregar Registro → fill EditNew → submit → verify filters on grid.
  */
-async function processOne() {
+async function processOne({ fromBatch = false } = {}) {
   if (state.busy) return { ok: false, error: "busy" };
   if (state.pendingConfirm) {
     return {
@@ -452,7 +668,7 @@ async function processOne() {
     };
   }
   const now = Date.now();
-  if (now - state.lastProcessAt < 1500) {
+  if (!fromBatch && now - state.lastProcessAt < 1500) {
     return { ok: false, error: "Debounce: esperá 1.5s entre clicks de Procesar 1." };
   }
   state.lastProcessAt = now;
@@ -707,6 +923,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "EXT_PROCESS") {
     processOne().then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === "EXT_PROCESS_QUEUE") {
+    toggleProcessQueue().then(sendResponse);
     return true;
   }
 
