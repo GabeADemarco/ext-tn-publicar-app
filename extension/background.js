@@ -11,13 +11,19 @@ import {
   claimBatch,
   heartbeat,
   listClaims,
+  previewOrphans,
   releaseClaims,
   reportFail,
   reportSuccess,
 } from "./shared/api.js";
-import { loadSettings } from "./shared/config.js";
+import {
+  WORK_MODE_ORPHANS,
+  WORK_MODE_VINCULAR,
+  loadSettings,
+  saveWorkMode,
+} from "./shared/config.js";
 
-const BUILD = "0.3.6-hotkeys-batch";
+const BUILD = "0.3.7-orphan-cleanup";
 const QUEUE_STORAGE_KEY = "tnExtQueueV1";
 const HEARTBEAT_ALARM = "tn-heartbeat";
 const BATCH_GAP_MS = 10_000;
@@ -278,7 +284,26 @@ const state = {
   batchRunning: false,
   batchCancel: false,
   batchGapUntil: 0,
+  workMode: WORK_MODE_VINCULAR,
+  orphanQ: "",
+  orphanPreview: null,
 };
+
+async function refreshModeFromSettings() {
+  const settings = await loadSettings();
+  state.workMode =
+    settings.workMode === WORK_MODE_ORPHANS ? WORK_MODE_ORPHANS : WORK_MODE_VINCULAR;
+  state.orphanQ = settings.orphanQ || "";
+  return settings;
+}
+
+function currentMode() {
+  return state.workMode === WORK_MODE_ORPHANS ? WORK_MODE_ORPHANS : WORK_MODE_VINCULAR;
+}
+
+function isOrphanMode() {
+  return currentMode() === WORK_MODE_ORPHANS;
+}
 
 function broadcast() {
   persistQueue().catch(() => {});
@@ -296,6 +321,8 @@ async function persistQueue() {
         paused: state.paused,
         lastError: state.lastError,
         recentErrors: state.recentErrors,
+        workMode: state.workMode,
+        orphanQ: state.orphanQ,
       },
     });
   } catch (_) {
@@ -305,9 +332,21 @@ async function persistQueue() {
 
 async function restoreQueue() {
   try {
+    await refreshModeFromSettings();
     const data = await chrome.storage.session.get(QUEUE_STORAGE_KEY);
     const saved = data && data[QUEUE_STORAGE_KEY];
-    if (!saved || !Array.isArray(saved.queue)) return;
+    if (!saved || !Array.isArray(saved.queue)) {
+      broadcast();
+      return;
+    }
+    // Drop a restored queue if mode changed since last session write.
+    if (saved.workMode && saved.workMode !== state.workMode) {
+      state.queue = [];
+      state.pendingConfirm = null;
+      state.status = "idle";
+      broadcast();
+      return;
+    }
     state.queue = saved.queue;
     state.pendingConfirm = saved.pendingConfirm || null;
     state.status =
@@ -350,7 +389,7 @@ async function sendHeartbeat() {
   const jobId = workingJobId();
   if (jobId == null) return { ok: true, skipped: true };
   try {
-    await heartbeat(jobId);
+    await heartbeat(jobId, { mode: currentMode() });
     return { ok: true, job_id: jobId };
   } catch (err) {
     return {
@@ -362,7 +401,7 @@ async function sendHeartbeat() {
 }
 
 async function syncQueueWithClaims() {
-  const data = await listClaims();
+  const data = await listClaims({ mode: currentMode() });
   const claimed = new Set(
     (data && data.claims ? data.claims : []).map((c) => Number(c.id))
   );
@@ -402,6 +441,9 @@ function publicState() {
   return {
     build: BUILD,
     version: chrome.runtime.getManifest().version,
+    workMode: currentMode(),
+    orphanQ: state.orphanQ || "",
+    orphanPreview: state.orphanPreview,
     status: state.status,
     busy: state.busy,
     paused: state.paused,
@@ -410,6 +452,7 @@ function publicState() {
       id: j.id,
       gbp_code: j.gbp_code,
       ean: j.ean,
+      gbp_description: j.gbp_description,
       tn_product_id: j.tn_product_id,
       tn_variant_id: j.tn_variant_id,
     })),
@@ -420,6 +463,7 @@ function publicState() {
           ean: state.pendingConfirm.ean,
           via: state.pendingConfirm.via || "",
           verify: state.pendingConfirm.verify || null,
+          kind: state.pendingConfirm.kind || currentMode(),
         }
       : null,
     lastVerify: state.lastVerify,
@@ -632,7 +676,7 @@ async function verifyOnGrid(gridTabId, productId, variantId) {
 }
 
 async function finishSuccess(job, meta) {
-  await reportSuccess(job.id);
+  await reportSuccess(job.id, { mode: currentMode() });
   if (state.queue.length && state.queue[0].id === job.id) {
     state.queue.shift();
   } else {
@@ -642,23 +686,276 @@ async function finishSuccess(job, meta) {
   state.paused = false;
   state.lastVerify = meta || null;
   state.status = state.queue.length ? "queued" : "idle";
+  const doneLabel = isOrphanMode()
+    ? "Huérfano borrado en GBP"
+    : "Verificado en grilla GBP";
   if (state.batchRunning) {
     state.stopReason = state.queue.length
-      ? "Verificado en grilla GBP. Cadena continúa…"
-      : "Verificado en grilla GBP. Cola vacía.";
+      ? `${doneLabel}. Cadena continúa…`
+      : `${doneLabel}. Cola vacía.`;
   } else {
     state.stopReason = state.queue.length
-      ? "Verificado en grilla GBP. Pulsá Procesar 1 / Ctrl+Shift+S para el siguiente."
-      : "Verificado en grilla GBP. Cola vacía.";
+      ? `${doneLabel}. Pulsá Procesar 1 / Ctrl+Shift+S para el siguiente.`
+      : `${doneLabel}. Cola vacía.`;
   }
   broadcast();
 }
 
+async function findDeletePopupTab() {
+  const tabs = await chrome.tabs.query({ url: GBP_TAB_URLS });
+  for (const tab of tabs) {
+    if (tab.id == null) continue;
+    try {
+      const kind = await gridCmd(tab.id, "pageKind", {});
+      if (kind && kind.kind === "deletePopup") return tab;
+    } catch (_) {
+      /* try next tab */
+    }
+  }
+  return null;
+}
+
+async function waitForDeletePopup(timeoutMs) {
+  const limit = timeoutMs || 20000;
+  const start = Date.now();
+  while (Date.now() - start < limit) {
+    const tab = await findDeletePopupTab();
+    if (tab) return tab;
+    await sleep(300);
+  }
+  return null;
+}
+
+async function waitForDeletePopupGone(timeoutMs) {
+  const limit = timeoutMs || 45000;
+  const start = Date.now();
+  while (Date.now() - start < limit) {
+    const tab = await findDeletePopupTab();
+    if (!tab) return { closed: true };
+    await sleep(400);
+  }
+  return { closed: false, timed_out: true };
+}
+
+async function confirmDeletePopup(popupTabId) {
+  // Borrar Registro → wait for Aceptar → Aceptar (same sequence as vinculador unlink).
+  let has = await gridCmd(popupTabId, "hasAceptar", {});
+  if (has && has.visible) {
+    const acc = await gridCmd(popupTabId, "clickAceptar", {});
+    if (!acc || !acc.ok) {
+      throw new Error((acc && acc.error) || "No pude Aceptar el borrado");
+    }
+    return { via: "aceptar-directo" };
+  }
+  const bor = await gridCmd(popupTabId, "clickBorrar", {});
+  if (!bor || !bor.ok) {
+    throw new Error((bor && bor.error) || "No pude Borrar Registro");
+  }
+  const start = Date.now();
+  while (Date.now() - start < 12000) {
+    has = await gridCmd(popupTabId, "hasAceptar", {});
+    if (has && has.visible) break;
+    await sleep(250);
+  }
+  has = await gridCmd(popupTabId, "hasAceptar", {});
+  if (!has || !has.visible) {
+    throw new Error("No apareció el cartel Aceptar después de Borrar Registro");
+  }
+  const acc = await gridCmd(popupTabId, "clickAceptar", {});
+  if (!acc || !acc.ok) {
+    throw new Error((acc && acc.error) || "No pude Aceptar el borrado");
+  }
+  return { via: "borrar+aceptar" };
+}
+
+/**
+ * Orphan cleanup one job:
+ * filter grid → Eliminar Registro → Borrar → Aceptar → verify gone.
+ */
+async function processOneOrphan({ fromBatch = false } = {}) {
+  if (state.busy) return { ok: false, error: "busy" };
+  if (state.pendingConfirm) {
+    return {
+      ok: false,
+      error:
+        "Hay un job esperando confirmación manual. Confirmá o marcá fallo antes del siguiente.",
+    };
+  }
+  const now = Date.now();
+  if (!fromBatch && now - state.lastProcessAt < 1500) {
+    return { ok: false, error: "Debounce: esperá 1.5s entre clicks de Procesar 1." };
+  }
+  state.lastProcessAt = now;
+
+  if (!state.queue.length) {
+    state.current = null;
+    state.status = "idle";
+    broadcast();
+    return { ok: false, error: "Cola vacía — primero Claim lote." };
+  }
+
+  const job = state.queue[0];
+  state.busy = true;
+  state.paused = false;
+  state.current = job;
+  state.status = "deleting";
+  state.stopReason = "";
+  state.lastError = "";
+  broadcast();
+  sendHeartbeat().catch(() => {});
+
+  try {
+    const grid = await findGridTab();
+    if (!grid) {
+      throw new Error(
+        "Abrí la grilla GBP: …/pastoriza/wfmGeneric.aspx (no el popup).",
+      );
+    }
+
+    const kind = await gridCmd(grid.id, "pageKind", {});
+    if (kind && kind.kind && kind.kind !== "list") {
+      throw new Error(
+        "La ventana activa no es la grilla (kind=" +
+          kind.kind +
+          "). Cerrá el popup y quedate en wfmGeneric.aspx.",
+      );
+    }
+
+    state.stopReason = "Buscando vínculo huérfano en grilla…";
+    broadcast();
+    const inspectBefore = await verifyOnGrid(
+      grid.id,
+      job.tn_product_id,
+      job.tn_variant_id,
+    );
+    if (inspectBefore && inspectBefore.ok && Number(inspectBefore.matchCount) === 0) {
+      await finishSuccess(job, {
+        matchCount: 0,
+        via: "already-gone",
+        productId: job.tn_product_id,
+        variantId: job.tn_variant_id,
+      });
+      return { ok: true, verified: true, matchCount: 0, via: "already-gone" };
+    }
+    if (!inspectBefore || !inspectBefore.ok || Number(inspectBefore.matchCount) !== 1) {
+      throw new Error(
+        (inspectBefore && inspectBefore.error) ||
+          `Esperaba 1 fila; matchCount=${(inspectBefore && inspectBefore.matchCount) ?? "?"}`,
+      );
+    }
+
+    // Re-apply filters so clickDelete sees the row (verifyOnGrid restores filters).
+    state.stopReason = "Filtrando grilla para borrar…";
+    broadcast();
+    await gridCmd(grid.id, "clickClearFilters", {});
+    await sleep(400);
+    const filters = await gridCmd(grid.id, "setFilters", {
+      productId: String(job.tn_product_id),
+      variantId: String(job.tn_variant_id),
+    });
+    if (!filters || !filters.ok) {
+      throw new Error((filters && filters.error) || "No pude setear filtros");
+    }
+    const searched = await gridCmd(grid.id, "clickSearch", {});
+    if (!searched || !searched.ok) {
+      throw new Error((searched && searched.error) || "No pude Buscar");
+    }
+    await gridCmd(grid.id, "waitSearchDone", {});
+    await sleep(400);
+
+    state.stopReason = "Abriendo Eliminar Registro…";
+    broadcast();
+    const deleted = await gridCmd(grid.id, "clickDelete", {
+      productId: String(job.tn_product_id),
+      variantId: String(job.tn_variant_id),
+    });
+    if (!deleted || !deleted.ok) {
+      throw new Error((deleted && deleted.error) || "No pude clickear Eliminar Registro");
+    }
+
+    state.stopReason = "Esperando popup Borrar Registro…";
+    broadcast();
+    const popup = await waitForDeletePopup(20000);
+    if (!popup) {
+      throw new Error("No apareció el popup de Borrar Registro");
+    }
+
+    state.stopReason = "Confirmando borrado en popup…";
+    broadcast();
+    const confirmed = await confirmDeletePopup(popup.id);
+    await waitForDeletePopupGone(45000);
+    await sleep(700);
+
+    const gridAfter = (await findGridTab()) || grid;
+    state.stopReason = "Verificando que el vínculo ya no esté…";
+    broadcast();
+    const inspect = await verifyOnGrid(
+      gridAfter.id,
+      job.tn_product_id,
+      job.tn_variant_id,
+    );
+    state.lastVerify = inspect;
+
+    if (inspect && inspect.ok && Number(inspect.matchCount) === 0) {
+      await finishSuccess(job, {
+        matchCount: 0,
+        via: confirmed.via || "delete",
+        productId: job.tn_product_id,
+        variantId: job.tn_variant_id,
+      });
+      return {
+        ok: true,
+        verified: true,
+        matchCount: 0,
+        via: confirmed.via,
+      };
+    }
+
+    state.pendingConfirm = {
+      id: job.id,
+      gbp_code: job.gbp_code,
+      ean: job.ean,
+      tn_product_id: job.tn_product_id,
+      tn_variant_id: job.tn_variant_id,
+      via: confirmed.via || "",
+      verify: inspect || { ok: false },
+      kind: WORK_MODE_ORPHANS,
+    };
+    state.status = "awaiting_confirm";
+    sendHeartbeat().catch(() => {});
+    state.stopReason =
+      "Borrado enviado pero la grilla aún muestra productId " +
+      job.tn_product_id +
+      " / variantId " +
+      job.tn_variant_id +
+      " (matchCount=" +
+      ((inspect && inspect.matchCount) || 0) +
+      "). Revisá a mano y confirmá o marcá fallo.";
+    return { ok: true, verified: false, inspect, awaiting_confirm: true };
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err);
+    pushError(`job ${job.id} (${job.gbp_code || "?"}): ${msg}`);
+    state.stopReason = msg;
+    state.paused = true;
+    state.status = "paused";
+    return { ok: false, error: msg };
+  } finally {
+    state.busy = false;
+    state.current = null;
+    broadcast();
+  }
+}
+
 /**
  * Grid-first one job:
- * list → Agregar Registro → fill EditNew → submit → verify filters on grid.
+ * Vincular: list → Agregar Registro → fill EditNew → submit → verify present.
+ * Orphans: filter → Eliminar → Borrar → Aceptar → verify gone.
  */
 async function processOne({ fromBatch = false } = {}) {
+  await refreshModeFromSettings();
+  if (isOrphanMode()) {
+    return processOneOrphan({ fromBatch });
+  }
   if (state.busy) return { ok: false, error: "busy" };
   if (state.pendingConfirm) {
     return {
@@ -789,6 +1086,7 @@ async function processOne({ fromBatch = false } = {}) {
       tn_variant_id: job.tn_variant_id,
       via: submitted.via || "",
       verify: inspect || { ok: false },
+      kind: WORK_MODE_VINCULAR,
     };
     state.status = "awaiting_confirm";
     sendHeartbeat().catch(() => {});
@@ -833,9 +1131,11 @@ async function confirmFail() {
   if (state.busy) return { ok: false, error: "busy" };
   const job = state.pendingConfirm;
   if (!job) return { ok: false, error: "Nada para marcar fallido" };
-  const msg = "Operator/grid: no se verificó el vínculo en GBP";
+  const msg = isOrphanMode()
+    ? "Operator/grid: no se verificó el borrado del huérfano en GBP"
+    : "Operator/grid: no se verificó el vínculo en GBP";
   try {
-    await reportFail(job.id, msg);
+    await reportFail(job.id, msg, { mode: currentMode() });
   } catch (err) {
     pushError(String(err && err.message ? err.message : err));
   }
@@ -847,7 +1147,9 @@ async function confirmFail() {
   state.pendingConfirm = null;
   state.paused = false;
   state.status = state.queue.length ? "queued" : "idle";
-  state.stopReason = "No marcado vinculado. Claim liberado.";
+  state.stopReason = isOrphanMode()
+    ? "No confirmado el borrado. Claim liberado."
+    : "No marcado vinculado. Claim liberado.";
   pushError(`job ${job.id}: ${msg}`);
   broadcast();
   return { ok: true, remaining: state.queue.length };
@@ -873,12 +1175,21 @@ async function claimOnly() {
   state.paused = false;
   broadcast();
   try {
-    const settings = await loadSettings();
-    const data = await claimBatch(settings.batchSize);
+    const settings = await refreshModeFromSettings();
+    const data = await claimBatch(settings.batchSize, {
+      mode: currentMode(),
+      q: isOrphanMode() ? settings.orphanQ : "",
+    });
     const jobs = (data && data.jobs) || [];
     state.queue = jobs;
     state.status = jobs.length ? "queued" : "idle";
-    if (!jobs.length) pushError("Claim OK pero 0 jobs.");
+    if (!jobs.length) {
+      pushError(
+        isOrphanMode()
+          ? "Claim OK pero 0 huérfanos (¿catálogo sync / filtro q / ya tombstone?)."
+          : "Claim OK pero 0 jobs.",
+      );
+    }
     broadcast();
     return { ok: true, claimed: jobs.length, queued: jobs.length };
   } catch (err) {
@@ -889,6 +1200,55 @@ async function claimOnly() {
   }
 }
 
+async function setWorkMode(workMode, orphanQ) {
+  if (state.busy) return { ok: false, error: "busy" };
+  if (state.batchRunning) return { ok: false, error: "Detené la cadena antes de cambiar modo." };
+  if (state.pendingConfirm) {
+    return { ok: false, error: "Confirmá o rechazá el job pendiente antes de cambiar modo." };
+  }
+  const settings = await saveWorkMode(workMode, orphanQ);
+  state.workMode = settings.workMode;
+  state.orphanQ = settings.orphanQ;
+  state.queue = [];
+  state.current = null;
+  state.pendingConfirm = null;
+  state.orphanPreview = null;
+  state.status = "idle";
+  state.lastError = "";
+  state.recentErrors = [];
+  state.stopReason =
+    settings.workMode === WORK_MODE_ORPHANS
+      ? "Modo Limpiar huérfanos. Preview o Claim lote."
+      : "Modo Vincular.";
+  state.paused = false;
+  broadcast();
+  return { ok: true, workMode: state.workMode, orphanQ: state.orphanQ };
+}
+
+async function loadOrphanPreview() {
+  await refreshModeFromSettings();
+  if (!isOrphanMode()) {
+    return { ok: false, error: "Cambiá a Limpiar huérfanos para el preview." };
+  }
+  try {
+    const data = await previewOrphans({ q: state.orphanQ, limit: 200 });
+    state.orphanPreview = {
+      total: data.total,
+      source: data.source,
+      catalog_synced_at: data.catalog_synced_at,
+      orphans: (data.orphans || []).slice(0, 30),
+      q: state.orphanQ,
+    };
+    broadcast();
+    return { ok: true, preview: state.orphanPreview };
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err);
+    pushError(msg);
+    broadcast();
+    return { ok: false, error: msg };
+  }
+}
+
 async function skipCurrentFail() {
   if (state.busy) return { ok: false, error: "busy" };
   if (state.pendingConfirm) return confirmFail();
@@ -896,7 +1256,7 @@ async function skipCurrentFail() {
   const job = state.queue[0];
   const msg = state.lastError || "skipped by operator";
   try {
-    await reportFail(job.id, msg);
+    await reportFail(job.id, msg, { mode: currentMode() });
   } catch (err) {
     pushError(`reportFail ${job.id}: ${String(err && err.message ? err.message : err)}`);
   }
@@ -918,6 +1278,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "EXT_CLAIM") {
     claimOnly().then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === "EXT_SET_MODE") {
+    setWorkMode(msg.workMode, msg.orphanQ).then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === "EXT_PREVIEW_ORPHANS") {
+    loadOrphanPreview().then(sendResponse);
     return true;
   }
 
@@ -948,7 +1318,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "EXT_RELEASE_SERVER") {
     const scope = msg.scope === "all" ? "all" : "mine";
-    releaseClaims(scope)
+    releaseClaims(scope, { mode: currentMode() })
       .then(async (data) => {
         let sync = null;
         try {

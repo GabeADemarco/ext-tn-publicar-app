@@ -2,7 +2,7 @@
 <html lang="es">
   <head>
     <meta charset="utf-8" />
-    <title>TN Vincular GBP</title>
+    <title>TN Vincular / Huérfanos GBP</title>
     <style>
       html,
       body {
@@ -108,11 +108,41 @@
         color: #555;
         font-size: 11px;
       }
+      .modes {
+        display: flex;
+        gap: 8px;
+        margin: 8px 0;
+        font-size: 12px;
+      }
+      .modes label {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+      }
+      #orphanBox {
+        display: none;
+        border: 1px solid #ddd;
+        background: #fff;
+        padding: 8px;
+        margin: 6px 0;
+      }
+      #orphanBox input[type="text"] {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 6px;
+        margin: 4px 0;
+      }
+      #orphanMeta {
+        font-size: 11px;
+        color: #555;
+        margin: 4px 0 0;
+      }
     </style>
   </head>
   <body>
     <div class="top">
-      <h1>TN → GBP vincular</h1>
+      <h1 id="title">TN → GBP vincular</h1>
       <p id="version" class="muted">v…</p>
       <p id="baseUrl" class="muted">Publicar: …</p>
       <p id="localWarn">
@@ -121,25 +151,38 @@
         <code>apps.gaussonline.com.ar/publicar</code>.
         Cambiá la URL en <strong>Opciones</strong> de la extensión si querés el live.
       </p>
+
+      <div class="modes">
+        <label><input type="radio" name="workMode" value="vincular" checked /> Vincular</label>
+        <label><input type="radio" name="workMode" value="orphans" /> Limpiar huérfanos</label>
+      </div>
+
+      <div id="orphanBox">
+        <label class="muted" for="orphanQ">Filtro q (código / descripción)</label>
+        <input id="orphanQ" type="text" placeholder="ej. GONE o parte de la descripción" />
+        <button id="previewOrphans" type="button">Preview huérfanos (solo lectura)</button>
+        <p id="orphanMeta" class="muted"></p>
+      </div>
+
       <p id="status" class="muted">…</p>
 
       <div id="confirmBox">
         <p class="muted" id="confirmText">¿Apareció el vínculo en GBP?</p>
-        <button id="confirmOk" class="ok" type="button">Sí — confirmar vinculado en Publicar</button>
-        <button id="confirmFail" class="warn" type="button">No — no se vinculó (liberar claim)</button>
+        <button id="confirmOk" class="ok" type="button">Sí — confirmar en Publicar</button>
+        <button id="confirmFail" class="warn" type="button">No — liberar claim</button>
       </div>
 
       <button id="claim" type="button">1. Claim lote (no procesa) · Ctrl+Shift+Q</button>
-      <button id="process" class="primary" type="button">2. Procesar 1 (grilla → popup → verificar)</button>
+      <button id="process" class="primary" type="button">2. Procesar 1</button>
       <button id="processQueue" type="button">3. Procesar cola en cadena · Ctrl+Shift+S</button>
       <button id="skip" type="button">Saltar job actual (fail + release)</button>
       <button id="releaseServer" type="button">Liberar claims en Publicar</button>
       <button id="clear" type="button">Vaciar cola local</button>
       <p class="hint">
-        <strong>v0.3.6</strong>: <code>Ctrl+Shift+Q</code> claim ·
-        <code>Ctrl+Shift+S</code> cadena (10&nbsp;s entre jobs; otra vez = detener) ·
-        <code>Ctrl+Shift+X</code> panel. Al terminar la cola o al frenar por
-        confirm/error/stop suena el chime. Heartbeat sigue protegiendo Liberar.
+        <strong>v0.3.7</strong>: modo Limpiar huérfanos (GBP sin TN) ·
+        <code>Ctrl+Shift+Q</code> claim ·
+        <code>Ctrl+Shift+S</code> cadena ·
+        <code>Ctrl+Shift+X</code> panel. Heartbeat protege Liberar.
       </p>
       <p id="err" class="err"></p>
     </div>

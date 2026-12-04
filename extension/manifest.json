@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "TN Publicar · Vincular GBP",
-  "version": "0.3.6",
-  "description": "Claims TN→GBP link jobs from ML-Publicar, fills GBP one-by-one, reports success. No stored credentials.",
+  "name": "TN Publicar · Vincular / Huérfanos GBP",
+  "version": "0.3.7",
+  "description": "Claims TN→GBP link or orphan-delete jobs from ML-Publicar, drives GBP grid, reports success. No stored credentials.",
   "permissions": ["storage", "alarms", "tabs", "sidePanel", "scripting", "offscreen"],
   "host_permissions": [
     "*://*.globalbluepoint.com/*",

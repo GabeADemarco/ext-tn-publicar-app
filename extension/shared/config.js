@@ -3,6 +3,9 @@
 /** Production Publicar (Traefik strips /publicar). */
 export const PROD_APP_BASE_URL = "https://apps.gaussonline.com.ar/publicar";
 
+export const WORK_MODE_VINCULAR = "vincular";
+export const WORK_MODE_ORPHANS = "orphans";
+
 export const DEFAULTS = {
   /** ML-Publicar origin (no trailing slash). Default = prod; local via Options. */
   appBaseUrl: PROD_APP_BASE_URL,
@@ -12,6 +15,13 @@ export const DEFAULTS = {
   batchSizeMax: 20,
   /** Auto-claim when idle and GBP page is ready. */
   autoClaim: false,
+  /**
+   * Extension mode: ``vincular`` (Agregar Registro) or ``orphans``
+   * (Limpiar huérfanos GBP sin TN).
+   */
+  workMode: WORK_MODE_VINCULAR,
+  /** Optional q filter when claiming orphan-delete jobs. */
+  orphanQ: "",
 };
 
 export function isLocalAppBaseUrl(url) {
@@ -35,11 +45,28 @@ export async function loadSettings() {
     Math.max(1, Number(stored.batchSize) || DEFAULTS.batchSize),
   );
   const appBaseUrl = String(stored.appBaseUrl || DEFAULTS.appBaseUrl).replace(/\/$/, "");
+  const rawMode = String(stored.workMode || DEFAULTS.workMode).trim().toLowerCase();
+  const workMode =
+    rawMode === WORK_MODE_ORPHANS ? WORK_MODE_ORPHANS : WORK_MODE_VINCULAR;
   return {
     appBaseUrl,
     batchSize,
     batchSizeMax: DEFAULTS.batchSizeMax,
     autoClaim: Boolean(stored.autoClaim),
+    workMode,
+    orphanQ: String(stored.orphanQ || "").trim(),
     isLocal: isLocalAppBaseUrl(appBaseUrl),
   };
+}
+
+export async function saveWorkMode(workMode, orphanQ) {
+  const mode =
+    String(workMode || "").trim().toLowerCase() === WORK_MODE_ORPHANS
+      ? WORK_MODE_ORPHANS
+      : WORK_MODE_VINCULAR;
+  await chrome.storage.sync.set({
+    workMode: mode,
+    orphanQ: String(orphanQ || "").trim(),
+  });
+  return loadSettings();
 }
